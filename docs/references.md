@@ -29,3 +29,12 @@ The blog tells the story for train people, with more photos and the mistakes alo
 - [Four Cars, One Train](https://6677line.blogspot.com/2026/12/four-cars-one-train.html), the cables
 - [The ESP32 Circuit Boards That Run My G Scale Trains](https://6677line.blogspot.com/2026/12/the-new-circuit-boards-have-arrived.html)
 - [Controlling My G Scale Train with Home Assistant](https://6677line.blogspot.com/2026/12/train-25-in-home-assistant.html)
+- [My Self-Driving G Scale Train Runs: Thirteen Steps in Four Days](https://6677line.blogspot.com/2026/12/25-runs-thirteen-steps-in-four-days.html)
+- [A Tender of Its Own for My Bachmann Big Hauler #25](https://6677line.blogspot.com/2026/12/a-tender-of-its-own-for-25.html)
+- [Building My First Self-Driving G Scale Train](https://6677line.blogspot.com/2026/12/big-progress-on-my-first-autonomous.html), the first three cars
+- [A New Chassis for My Bachmann Big Hauler 4-6-0, #25](https://6677line.blogspot.com/2026/12/a-new-chassis-for-bachmann-25.html)
+- [How Many Cars Can a Bachmann Big Hauler Pull?](https://6677line.blogspot.com/2026/12/the-first-all-bachmann-train.html)
+- [Why I Switched to Custom Circuit Boards](https://6677line.blogspot.com/2026/12/moving-to-custom-circuit-boards.html) and [how I ordered them](https://6677line.blogspot.com/2026/12/the-circuit-boards-are-ordered.html)
+- [The 6677 Line: Planning a Self-Driving G Scale Garden Railway](https://6677line.blogspot.com/2026/12/where-6677-line-stands-in-december-2026.html), how it started
+
+All posts: [6677line.blogspot.com](https://6677line.blogspot.com/)

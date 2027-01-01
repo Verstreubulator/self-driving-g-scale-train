@@ -65,6 +65,7 @@ flowchart LR
 | try the logic without a train | [Tests](tests/README.md): the whole brain runs on a PC |
 | see measurements | [Test results](docs/test-results.md), [data](data/README.md) |
 | know what went wrong | [Design notes](docs/design-notes.md) |
+| read the stories behind it | [The posts on my blog](docs/references.md#the-same-train-on-my-blog) |
 
 To look at the logic in two minutes, without any hardware:
 
