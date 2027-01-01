@@ -76,7 +76,7 @@ The logic runs on a PC against simulated hardware. What the programs in [`tests/
 | The corrections of January 1, 2027 (see the [changelog](../CHANGELOG.md)) | 20 | 0 |
 | Older cruise control, demo, stopping on a card | all | 0 |
 | Derailment detector, one recorded day played back | 2,618 card readings | both real derailments found, no false alarm. With the cards up to 2 inches away from their place in the list still none, from 3 inches on a few |
-| Charging rules in a real Home Assistant core | 88 | 0 |
+| Charging rules in a real Home Assistant core | 90 | 0 |
 
 ## What this does not prove
 

@@ -224,6 +224,13 @@ async def test_restart_never_drives_off_with_the_cable_in(sim):
 async def test_restart_with_a_low_battery(sim):
     s = sim; s.cable = False; s.v = 21.5; await s.restart(); await s.go(900, 10); assert s.note("train25_low_battery") >= 1
 
+async def test_low_battery_is_told_again_after_a_reload_though_the_rule_has_spoken_before(sim):
+    s = sim; s.cable = False; s.v = 23.0; await s.setup(); await s.go(60); s.v = 21.5; await s.go(900, 10); n = s.note("train25_low_battery"); assert n >= 1, s.why()
+    s.h.bus.async_fire("automation_reloaded"); await s.go(500, 5); assert s.note("train25_low_battery") == n + 1, s.why()
+
+async def test_low_battery_is_not_told_twice_when_it_has_just_spoken(sim):
+    s = sim; s.cable = False; s.v = 23.0; await s.setup(); await s.go(60); s.v = 21.5; await s.go(480, 10); s.h.bus.async_fire("automation_reloaded"); await s.go(600, 10); assert s.note("train25_low_battery") == 1, s.why()
+
 async def test_restart_with_a_cold_battery_on_the_charger(sim):
     s = sim; s.t = 38; await s.restart(plug="on", keep=True, booleans=CH, started_min_ago=20); await s.go(300)
     assert s.st(PLUG) == "off", s.why(); assert s.st(B + "charge_fault") == "off"; assert s.st(B + "keep_ready") == "on"

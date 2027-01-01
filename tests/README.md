@@ -29,7 +29,7 @@ The simulator has the forces and the motor of #25 on my oval in it, with an olde
 
 ## Charging rules
 
-`home-assistant/test_charging.py` loads `train_charging.yaml` into a real Home Assistant core, with a simulated train, cable and plug, and speeds up time: 88 situations, about a minute.
+`home-assistant/test_charging.py` loads `train_charging.yaml` into a real Home Assistant core, with a simulated train, cable and plug, and speeds up time: 90 situations, about a minute.
 
 These run on my own machine and not in the GitHub workflow.
 

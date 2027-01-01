@@ -992,10 +992,12 @@ automation:
           sequence:
             - variables:
                 rule: "{{ states.automation | selectattr('attributes.id', 'defined') | selectattr('attributes.id', 'eq', repeat.item.id) | map(attribute='entity_id') | first | default('') }}"
-                told: "{{ state_attr(rule, 'last_triggered') }}"     # not twice: it may have spoken by itself since the start
+                # not twice: it may have spoken by itself since the start. In seconds, because a time turns into text on its way
+                # through a variable (a rule that had ever spoken before was never told again)
+                told_s: "{% set t = state_attr(rule, 'last_triggered') %}{{ 99999 if t is none else (now() - t).total_seconds() }}"
             - if:
                 - condition: template
-                  value_template: "{{ repeat.item.when and rule != '' and (told is none or (now() - told).total_seconds() > 420) }}"
+                  value_template: "{{ repeat.item.when and rule != '' and told_s | float(99999) > 420 }}"
               then:
                 - action: automation.trigger
                   target: { entity_id: "{{ rule }}" }
