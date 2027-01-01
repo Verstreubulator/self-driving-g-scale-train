@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Main board chip, XIAO ESP32-S3 (the standard one)
+# The board uses only the XIAO's 14 edge pins (D0-D10, 3V3, GND, 5V), which every XIAO has in the same places.
+# Pin table: Seeed wiki xiao_esp32s3_getting_started.
+# Rating (Seeed): -20 to 65 °C. 8 MB flash. Antenna: the plug-in (u.FL) antenna, no setting needed.
+# ============================================
+
+substitutions:
+  pin_pwm: GPIO2       # D1 -> R13 -> G2 PWM
+  pin_dir: GPIO3       # D2 -> G2 DIR (a strapping pin on the S3: JTAG source only, harmless here)
+  dir_strapping: "true"
+  pin_slp: GPIO4       # D3 -> G2 SLP
+  pin_sda: GPIO5       # D4 SDA
+  pin_scl: GPIO6       # D5 SCL
+  pin_alert: GPIO7     # D8 <- INA260 #2 ALERT
+  pin_dq: GPIO8        # D9 DS18B20
+  gpio_slp: "4"        # D3, for brain_logic.h's dead-man timer
+  gpio_flt: "44"       # D7 <- G2 FLT (own interrupt)
+  gpio_stop: "9"       # D10 <- stop sensor (own interrupt)
+  pin_led: GPIO1       # D0 -> 330 ohm -> green panel LED
+  # D6 GPIO43 (boot log) is spare.
+
+esp32:
+  board: seeed_xiao_esp32s3
+  framework:
+    type: esp-idf

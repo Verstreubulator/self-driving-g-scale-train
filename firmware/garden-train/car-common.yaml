@@ -1,0 +1,146 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Car board, the part every car shares. The logic is in car_logic.h; this file connects it to the pins.
+# The GPIO numbers come from the chip file
+# (car-chip-c6.yaml, or car-chip-s3.yaml for a XIAO ESP32-S3): ${pin_...} below.
+# ============================================
+
+substitutions:
+  strip_max_duty: "0.70"        # the most the plain strip output gives while dimmable (COB strips 0.70). Set per car
+
+esphome:
+  name: ${name}
+  min_version: 2026.12.1
+  includes:
+    - garden-train/train_proto.h
+    - garden-train/car_logic.h
+  on_boot:
+    - priority: -200            # after ESPHome's own setup, ESP-NOW (priority LATE = -100) included
+      then:
+        - lambda: |-
+            // Lamp chip (PCA9685) to open-drain: "off" lets go of the lamp instead of holding it at 3.3 V. With the lamps on 5 V
+            // that left 1.7 V on them, enough for a red tail light to glow. MODE2 = register 1, bit 2 = totem pole.
+            uint8_t mode2 = 0;
+            if (!id(lamps_chip).read_byte(0x01, &mode2) || !id(lamps_chip).write_byte(0x01, mode2 & ~0x04))
+              ESP_LOGW("car", "Lamp chip: open-drain not set, lamps may glow faintly when off");
+            train::Car::get().bind(
+              {id(lamp1), id(lamp2), id(lamp3), id(lamp4), id(lamp5), id(lamp6), id(lamp7), id(lamp8),
+               id(lamp9), id(lamp10), id(lamp11), id(lamp12), id(lamp13), id(lamp14), id(lamp15), id(lamp16)},
+              id(strip_plain), id(strip_addr), ${addressable_leds}, ${lights_budget_ma}, ${strip_full_ma},
+              (gpio_num_t) ${gpio_tir}, (gpio_num_t) ${gpio_boot});
+            train::Car::get().set_lamps_fitted(${lamps_fitted});
+            train::Car::get().set_plain_max(${strip_max_duty});
+            train::Car::get().setup();
+
+# esp32: board and framework are in the chip file. The C6's antenna switch too (set before the radio starts).
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG   # D6/D7 are the spare pin and the tag reader: never log there
+
+espnow:
+  channel: 11                    # without a Wi-Fi block; the cars' own files remove this line, and car_logic.h sets the channel (HOME_CHANNEL)
+  on_receive:
+    - then:
+        - lambda: 'train::Car::get().on_frame(info.src_addr, data, size);'
+  on_broadcast:
+    - then:
+        - lambda: 'train::Car::get().on_frame(info.src_addr, data, size);'
+  on_unknown_peer:
+    - then:
+        - lambda: 'train::Car::get().on_frame(info.src_addr, data, size);'
+
+interval:
+  - interval: 10ms
+    then:
+      - lambda: 'train::Car::get().loop();'
+  - interval: 500ms             # XIAO user LED: steady = brain answering, blinking = not paired / brain silent
+    then:
+      - lambda: |-
+          static bool blink = false;
+          blink = !blink;
+          bool ok = train::Car::get().brain_ok();
+          if (ok) id(user_led).turn_on(); else if (blink) id(user_led).turn_on(); else id(user_led).turn_off();
+
+i2c:
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  frequency: 400kHz
+  scan: false
+
+pca9685:
+  - id: lamps_chip
+    address: 0x40
+    frequency: 1000Hz
+
+uart:
+  id: reader_uart
+  tx_pin: ${pin_tx}             # D6, spare TX on J1 pin 12
+  rx_pin: ${pin_rx}             # D7 <- reader D0
+  baud_rate: 9600
+
+rdm6300:                        # parses the ID-12LA tag reader's messages
+  uart_id: reader_uart
+  on_tag:
+    then:
+      - lambda: 'train::Car::get().on_tag(x);'
+
+# D8 TIR has no ESPHome sensor: car_logic.h puts its own rising-edge interrupt on it (exact time stamp, starts the
+# reader quiet time).
+
+sensor:
+  - platform: adc
+    pin: ${pin_carline}         # D0 car-line sense
+    id: carline_v
+    attenuation: 12db
+    update_interval: 1s
+    filters:
+      - multiply: 11.0          # 100k / 10k divider
+      - sliding_window_moving_average:
+          window_size: 4
+          send_every: 2
+    on_value:
+      - lambda: 'train::Car::get().set_carline(x);'
+
+output:
+  - platform: gpio
+    pin:
+      number: ${pin_led}        # XIAO user LED (lights on LOW)
+      inverted: true
+      ignore_strapping_warning: ${led_strapping}
+    id: user_led
+  - platform: ledc
+    pin: ${pin_strip}           # D1 -> Q1 plain strip
+    id: strip_plain
+    frequency: 23000Hz          # above hearing; its harmonics (115 / 138 kHz) stay clear of the readers' 125 kHz
+  # 16 lamp channels: + to the J2 +5 V row, - to the output row (220 ohm each). Output LOW = lamp ON -> inverted.
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 0,  inverted: true, id: lamp1 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 1,  inverted: true, id: lamp2 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 2,  inverted: true, id: lamp3 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 3,  inverted: true, id: lamp4 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 4,  inverted: true, id: lamp5 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 5,  inverted: true, id: lamp6 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 6,  inverted: true, id: lamp7 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 7,  inverted: true, id: lamp8 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 8,  inverted: true, id: lamp9 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 9,  inverted: true, id: lamp10 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 10, inverted: true, id: lamp11 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 11, inverted: true, id: lamp12 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 12, inverted: true, id: lamp13 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 13, inverted: true, id: lamp14 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 14, inverted: true, id: lamp15 }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 15, inverted: true, id: lamp16 }
+
+light:
+  - platform: esp32_rmt_led_strip
+    id: strip_addr
+    pin:
+      number: ${pin_addr}       # D2 -> U5 -> strip data (5 V)
+      ignore_strapping_warning: ${addr_strapping}
+    num_leds: ${addressable_leds}
+    chipset: WS2812
+    channel_colors: GRB
+    rmt_symbols: 96             # against flicker; the C6's whole RMT TX memory, half the S3's (both: multiples of 48)
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF

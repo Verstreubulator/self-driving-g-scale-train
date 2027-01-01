@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: the box car (a second Bachmann boxcar, #588; no tag reader) in TRAIN 25
+# Only this car's own values; everything else is in garden-train-car-wifi.yaml, which also explains how to update it.
+# ============================================
+substitutions:
+  name: train25-bfcc588-boxcar
+  friendly_name: Train25 BFCC588 Boxcar
+  addressable_leds: "1"         # no colour strip on this car; 1 = the smallest ESPHome accepts
+  lamps_fitted: "0x0003"         # lamp outputs 0 and 1, one warm white LED each, wired like the battery car
+
+packages:
+  car: !include garden-train-car-wifi.yaml

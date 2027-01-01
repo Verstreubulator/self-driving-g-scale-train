@@ -1,0 +1,141 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# =============================================================================
+# TRAIN 25 AUTOMATIC LIGHTS
+# =============================================================================
+# Rename sensor.your_light_sensor to a light sensor in the room where the train runs.
+#
+# THE RULE:
+#   - Only while the train is MOVING (motor duty above 0): lights ON when it is darker than "Lights On Below", OFF when it is
+#     brighter than "Lights Off Above". Dark = room lights off. Bright = room lights on, or
+#     daylight.
+#   - Standing still for 2 minutes: lights OFF, also when they were switched on by hand.
+# Light sensor: sensor.your_light_sensor (BH1750: measures every 30 s, reports changes of 10 lx or more),
+#   so a change of the room lights can take up to 30 s to reach the train.
+# MEASURED (lx): room lights off 0-2; dimmed 21-29; full 303-355; train's own lights 0.0.
+#   My levels: ON below 12, OFF above 18. Set yours on the settings page; both start at 1.
+# MARGIN: two different levels, so a small change or the train's own light can't make the lights flicker.
+# While moving, the rule acts when the train starts or the light crosses a level; lights switched by hand in between stay.
+# "Train 25 Lights", a three-way choice:
+#   Auto = the rule above. On = on whenever the train moves, however bright it is; also off after 2 minutes standing.
+#   Off  = switched off, and Home Assistant leaves the lights alone (for working on the train or setting the brightness).
+# =============================================================================
+
+input_select:
+  train25_lights:
+    name: Train 25 Lights
+    icon: mdi:lightbulb-auto
+    options: ["Auto", "On", "Off"]
+
+input_number:
+  train25_lights_on_below:
+    name: Train 25 Lights On Below
+    min: 1
+    max: 300
+    step: 1
+    unit_of_measurement: "lx"
+    icon: mdi:weather-night
+  train25_lights_off_above:
+    name: Train 25 Lights Off Above
+    min: 1
+    max: 300
+    step: 1
+    unit_of_measurement: "lx"
+    icon: mdi:white-balance-sunny
+
+automation:
+  - id: train25_auto_lights_moving
+    alias: "Train 25 — Lights: by room light while moving"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.train25_motor_duty
+        above: 0
+      - trigger: numeric_state
+        entity_id: sensor.your_light_sensor
+        below: input_number.train25_lights_on_below
+      - trigger: numeric_state
+        entity_id: sensor.your_light_sensor
+        above: input_number.train25_lights_off_above
+      - trigger: state
+        entity_id: input_select.train25_lights
+        to: ["Auto", "On", "Off"]
+        id: choice
+    actions:
+      - choose:
+          - conditions:                      # Off: once, when it is chosen
+              - condition: state
+                entity_id: input_select.train25_lights
+                state: "Off"
+            sequence:
+              - condition: trigger
+                id: choice
+              - action: switch.turn_off
+                target: { entity_id: switch.train25_all_lights }
+          - conditions:                      # On: when it is chosen, and at every start
+              - condition: state
+                entity_id: input_select.train25_lights
+                state: "On"
+            sequence:
+              - condition: or
+                conditions:
+                  - condition: trigger
+                    id: choice
+                  - condition: numeric_state
+                    entity_id: sensor.train25_motor_duty
+                    above: 0
+              - action: switch.turn_on
+                target: { entity_id: switch.train25_all_lights }
+          - conditions:                      # Auto: only while moving
+              - condition: numeric_state
+                entity_id: sensor.train25_motor_duty
+                below: 0.5
+            sequence: []
+          - conditions:
+              - condition: numeric_state
+                entity_id: sensor.your_light_sensor
+                above: input_number.train25_lights_off_above
+            sequence:
+              - action: switch.turn_off
+                target: { entity_id: switch.train25_all_lights }
+          - conditions:
+              - condition: numeric_state
+                entity_id: sensor.your_light_sensor
+                below: input_number.train25_lights_on_below
+            sequence:
+              - action: switch.turn_on
+                target: { entity_id: switch.train25_all_lights }
+    mode: queued
+
+  - id: train25_auto_lights_standing
+    alias: "Train 25 — Lights: off after 2 minutes standing"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.train25_motor_duty
+        below: 0.5
+        for: "00:02:00"
+      - trigger: state
+        entity_id: switch.train25_all_lights
+        to: "on"
+        for: "00:02:00"
+      - trigger: state
+        entity_id: input_select.train25_lights
+        to: ["Auto", "On"]
+        for: "00:02:00"
+      - trigger: time_pattern   # catches a timer lost in a Home Assistant restart
+        minutes: "/5"
+    conditions:
+      - condition: state
+        entity_id: input_select.train25_lights
+        state: ["Auto", "On"]
+      - condition: state
+        entity_id: switch.train25_all_lights
+        state: "on"
+        for: "00:01:55"
+      - condition: template
+        value_template: >-
+          {{ states('sensor.train25_motor_duty') | float(1) < 0.5
+             and (now() - states.sensor.train25_motor_duty.last_changed).total_seconds() >= 115 }}
+    actions:
+      - action: switch.turn_off
+        target: { entity_id: switch.train25_all_lights }
+    mode: single

@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# =============================================================================
+# TRAIN 25 CONTROLS
+# =============================================================================
+# Run, Demo, Stop at Charging Point, Stop at Maintenance Point, Emergency Stop and Resume are the train's own (they work without Home Assistant's help).
+# Stop is a script, because it must also cancel a start that is still waiting for the cable check (train_charging.yaml).
+# =============================================================================
+
+script:
+  train25_stop:
+    alias: "Train 25 — Stop"
+    description: "Slows the train down gently and stops it. Also ends a demo, and cancels a start that waits for the cable check."
+    icon: mdi:stop
+    mode: restart
+    sequence:
+      - action: input_boolean.turn_off
+        target: { entity_id: [input_boolean.train25_start_pending, input_boolean.train25_cable_ask] }
+        continue_on_error: true              # these two are in train_charging.yaml: without that file, the next step must still stop the train
+      - action: switch.turn_off
+        target: { entity_id: switch.train25_run }
+      - action: switch.turn_off              # also ends a drive to one of the two places
+        target:
+          entity_id:
+            - switch.train25_stop_at_charging_point
+            - switch.train25_stop_at_maintenance_point

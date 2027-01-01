@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Locomotive board, the part every loco shares: two dimmable lamps and an air sensor.
+# The logic is in loco_logic.h; the train's own file sets the names, the brain's
+# address and the pins. No Wi-Fi day to day; like a car, it turns it on only for an update.
+# ============================================
+
+esphome:
+  name: ${name}
+  min_version: 2026.12.1
+  friendly_name: ${friendly_name}
+  includes:
+    - garden-train/train_proto.h
+    - garden-train/loco_logic.h
+  on_boot:
+    - priority: -200           # after ESPHome's own setup, ESP-NOW (priority LATE = -100) included
+      then:
+        - lambda: |-
+            train::Loco::get().bind("${brain_mac}", id(headlight_out), id(cab_light_out));
+            train::Loco::get().setup();
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+
+wifi:
+  enable_on_boot: false        # on only in update mode (loco_logic.h) or safe mode
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE
+  reboot_timeout: 0s
+  post_connect_roaming: false
+
+api:
+  encryption:
+    key: !secret train25_brgs25_loco_api_key
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    encryption:                # empty: reuses the API key
+
+safe_mode:
+  storage: rtc                 # counts failed starts in RTC memory, not in flash: switching the train off is not a failed start (in flash, ten
+                               # short power-ups in a row meant 5 min with the lamps on and no train radio, 31 Dec 2026)
+  on_safe_mode:
+    - wifi.enable:             # boot loop after a bad update: Wi-Fi on, so the next update needs no USB
+
+espnow:                        # no channel: ESPHome refuses a fixed one with a wifi: block; loco_logic.h sets 11
+  on_receive:
+    - then:
+        - lambda: 'train::Loco::get().on_frame(info.src_addr, data, size);'
+  on_broadcast:
+    - then:
+        - lambda: 'train::Loco::get().on_frame(info.src_addr, data, size);'
+  on_unknown_peer:
+    - then:
+        - lambda: 'train::Loco::get().on_frame(info.src_addr, data, size);'
+
+interval:
+  - interval: 10ms
+    then:
+      - lambda: 'train::Loco::get().loop();'
+  - interval: 500ms            # XIAO user LED: steady = brain answering, blinking = brain silent
+    then:
+      - lambda: |-
+          static bool blink = false;
+          blink = !blink;
+          if (train::Loco::get().brain_answering() || blink) id(user_led).turn_on(); else id(user_led).turn_off();
+
+# The two lamps are in their own file, chosen in the train's file: loco-lamps-pins.yaml (the hand-wired lamp board) or
+# loco-lamps-car-board.yaml (a Car board in the locomotive).
+output:
+  - platform: gpio
+    id: user_led
+    pin:
+      number: ${pin_led}
+      inverted: true
+      ignore_strapping_warning: ${led_strapping}
+
+i2c:                            # D4 / D5, for the BME280 only
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  frequency: 100kHz
+
+sensor:
+  # BME280: the air inside the loco, on nylon standoffs at the side of the big loco weight, so it rides
+  # just above the motor with an air gap to both and never touches either (its ground must not meet the chassis).
+  # 3V3, GND, D4 = SDA, D5 = SCL (30 AWG wire-wrap wire). Its address is set in
+  # the train's file: Adafruit 0x77, most small modules 0x76. Not fitted = one "failed" line in the log, nothing else. The brain shows the readings (no Wi-Fi here).
+  - platform: bme280_i2c
+    address: ${bme280_address}
+    update_interval: 60s
+    temperature:
+      name: "Loco inside temperature"
+      on_value:
+        - lambda: 'train::Loco::get().set_air_c(x);'
+    humidity:
+      name: "Loco inside humidity"
+      on_value:
+        - lambda: 'train::Loco::get().set_air_rh(x);'
+  - platform: internal_temperature
+    name: "Chip temperature"
+    update_interval: 30s
+    on_value:
+      - lambda: 'train::Loco::get().set_chip_c(x);'
+  - platform: template
+    name: "Headlight brightness"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: 'return train::Loco::get().headlight_pct();'
+  - platform: template
+    name: "Cab light brightness"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 5s
+    lambda: 'return train::Loco::get().cab_light_pct();'
+
+binary_sensor:
+  - platform: template
+    name: "Brain answering"
+    lambda: 'return train::Loco::get().brain_answering();'

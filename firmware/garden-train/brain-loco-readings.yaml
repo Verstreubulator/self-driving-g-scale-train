@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: what the Main board shows of its locomotive board (loco_mac), which has no Wi-Fi of its own day to day.
+# Included by the train's file, only for a train whose loco has a board. The two lamps are in brain-common.yaml.
+# ============================================
+sensor:
+  - platform: template
+    name: "Loco inside temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 60s
+    lambda: 'return train::Brain::get().loco_air_c();'
+  - platform: template
+    name: "Loco inside humidity"
+    unit_of_measurement: "%"
+    device_class: humidity
+    state_class: measurement
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return train::Brain::get().loco_air_rh();'
+  - platform: template
+    name: "Loco board chip temperature"
+    unit_of_measurement: "°C"
+    device_class: temperature
+    state_class: measurement
+    entity_category: diagnostic
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: 'return train::Brain::get().loco_chip_c();'
+
+button:
+  - platform: template
+    name: "Loco Wi-Fi on for update"   # the loco board turns Wi-Fi on for 10 min (refused while Run is on)
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().update_loco();'

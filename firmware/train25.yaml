@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Main board (the "brain") of TRAIN 25. It rides in the battery car (XIAO ESP32-S3).
+# Only this train's name, number, limits, cars and passwords are here; everything else is in garden-train/brain-common.yaml.
+# The Main board carries the train's name alone; every car board is named train25-<car name>.
+# Update it over Wi-Fi ONLY with Run off.
+# ============================================
+
+substitutions:
+  name: train25
+  friendly_name: Train25
+  train_number: "25"
+  pack_low_v: "19.8"     # 3.3 V per cell (6 cells; data sheet: the pack cuts out at 18.0 V; mine did at about 18.6 V); in force after 10 s below. To be tuned after a full run
+  pack_hot_c: "55.0"     # the pack allows up to 60 °C while running; 5 °C margin
+  motor_alert_a: "2.0"   # over-current alert on the driver's supply: a wiring or driver fault (normal: under 0.9 A). A jam is motor_stall_a
+  motor_stall_a: "2.0"   # one motor (0.8 A normal). Two motors on one driver: measure both together and set it again
+  # The cars by radio address (MAC), front to last: battery car (front reader), tender, box car, caboose (last car,
+  # rear reader). The tender rides ahead of the battery car but has no reader, so it is never first or last here
+  known_cars: "AA:BB:CC:00:00:01,AA:BB:CC:00:00:02,AA:BB:CC:00:00:03,AA:BB:CC:00:00:04"
+  loco_mac: "AA:BB:CC:00:00:05"   # the locomotive board (train25-brgs25-loco). ESPHome shows the address when you install over USB
+  charging_card: "5586368"   # where the train stops to charge. Card numbers: "Front reader tag" in Home Assistant shows them once the train has read a card
+  slow_card: "5586373"       # 5.1 ft before it, where the locomotive has left the curve: it must not go slowly at the end of a curve (27 Dec 2026)
+  early_card: "5610773"
+  maintenance_card: "5660035"   # where the train stops when I want to work on it
+  maintenance_slow_card: "6743324"   # 5.1 ft before it, also after the curve
+  maintenance_early_card: "5610738"
+  lowest_speed: "50"       # 7.9 V: below about 7.5 V it came off the rails once in about 50 laps, always at the end of a curve
+  full_speed_v: "15.84"    # Bachmann #25: about the fastest speed at which both readers still read the cards, 2.5 ft/s (measured)
+  lap_times: "30:40.4,40:26.2,50:20.4,60:16.3,70:13.2,80:11.3,90:9.9,100:8.9"   # my oval, 100 laps each (% of full_speed_v : seconds for a lap, without cruise control)
+  lap_times_ft: "22.4"  # the lap these times belong to: they stay when the train moves to the garden, only track_cards and track_lap_ft change
+  track_cards: "5660035:0,5610768:2.6,6728264:4.1,5586373:6.1,5610738:8.2,6764784:9.7,5586368:11.2,5610733:13.8,5660044:15.4,6743324:17.3,5610773:19.4,6764777:20.9"   # my test oval: card number and its distance in feet, in driving order; 12 glued cards
+  track_lap_ft: "22.4"  # 10 straights of 1 ft + a circle of R1 curves
+  # The two half circles: the south one needs 2.2 points more than the setting, the straight after it 2.5 less; the north one and
+  # the straight after it need the same. Measured with about 720 laps, 25-27 Dec 2026
+  track_turns: "21.9-5.7:2.2:-2.5,10.7-16.9:0:0"
+  # #25's motor as a speedometer, from 1,500 laps at 4.8-15.8 V (28-29 Dec 2026): volts = 3.05 x amps + 5.41 x ft/s, right to 0.1 V
+  motor_ohm: "3.05"
+  motor_v_per_fps: "5.41"
+  # From about 5,000 laps, 28-30 Dec 2026: 1.9 % slower in the R1 turns for each ft/s; about 3.3 % slower after a long rest
+  slower_in_turns: "1.9"
+  slower_when_cold: "3.3"
+  motor_usual_w: "0.67"
+  odometer_start_ft: "0"   # feet the train has driven already: 0 for a new train
+  odometer_start_h: "0"    # hours with the motor on already
+  car_names: "battery car,tender,box car,caboose"     # same order; shown by "Cars connected"
+
+packages:
+  chip: !include garden-train/brain-chip-s3.yaml     # XIAO ESP32-S3
+  brain: !include garden-train/brain-common.yaml
+  loco: !include garden-train/brain-loco-readings.yaml     # the loco board's readings and update button
+  # Voltage and lights current of each car; car = its name in car_names above
+  car1: !include {file: garden-train/brain-car-readings.yaml, vars: {car: "battery car", label: "Battery car"}}
+  car2: !include {file: garden-train/brain-car-readings.yaml, vars: {car: "tender", label: "Tender"}}
+  car3: !include {file: garden-train/brain-car-readings.yaml, vars: {car: "box car", label: "Box car"}}
+  car4: !include {file: garden-train/brain-car-readings.yaml, vars: {car: "caboose", label: "Caboose"}}
+
+api:
+  encryption:
+    key: !secret garden_train_brain_1_api_key
+  reboot_timeout: 0s     # keep running without Home Assistant; brain_logic.h decides when to stop
+
+ota:
+  - platform: esphome
+    password: !secret garden_train_brain_1_ota_password
+    on_begin:
+      - lambda: 'train::Brain::get().stop_now("firmware update started", train::STOP_UPDATE);'   # the upload blocks the loop: the dead-man turns the motor off (coast)

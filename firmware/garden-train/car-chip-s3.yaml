@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: pin numbers for a XIAO ESP32-S3 on the Car board (my tender and the locomotive board use it).
+# Same Car board, same D-pins as the C6; only the GPIO numbers differ.
+# The S3 has NO built-in antenna: its u.FL antenna must be plugged in. It draws more current than a C6,
+# which comes out of the car's 5 V budget for lamps and strip.
+# ============================================
+
+substitutions:
+  pin_carline: GPIO1   # D0 car-line sense, ADC
+  pin_strip: GPIO2     # D1 plain strip PWM -> Q1
+  pin_addr: GPIO3      # D2 addressable strip data -> U5 (S3 strapping pin: JTAG source only, harmless here)
+  addr_strapping: "true"
+  pin_sda: GPIO5       # D4
+  pin_scl: GPIO6       # D5
+  pin_tx: GPIO43       # D6 spare TX (boot log)
+  pin_rx: GPIO44       # D7 <- reader D0
+  gpio_tir: "7"        # D8 <- reader TIR (own interrupt in car_logic.h)
+  gpio_boot: "0"       # the XIAO's BOOT button (internal; read while running only)
+  pin_led: GPIO21      # XIAO user LED (internal), lights on LOW (Seeed wiki)
+  led_strapping: "false"
+
+esp32:
+  board: seeed_xiao_esp32s3
+  framework:
+    type: esp-idf

@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# GARDEN TRAIN: one car's own readings on the Main board. Included once per car from the train's file:
+#   car1: !include {file: garden-train/brain-car-readings.yaml, vars: {car: "battery car", label: "Battery car"}}
+# car = the name exactly as in that train's car_names. "unknown" in Home Assistant = not heard for 6 s.
+sensor:
+  - platform: template
+    name: "${label} voltage"             # MEASURED by the car, after its reverse diode: reads about 0.4 V low
+    unit_of_measurement: V
+    accuracy_decimals: 2
+    device_class: voltage
+    update_interval: 5s
+    filters:
+      - or:                              # as "Lowest car-line voltage": every 30 s, or at once on a 0.3 V change
+          - throttle: 30s
+          - delta: 0.3
+    lambda: 'return train::Brain::get().car_volts("${car}");'
+  - platform: template
+    name: "${label} lights current"      # CALCULATED by the car from its light settings, not measured: a dead LED does not show
+    unit_of_measurement: mA
+    accuracy_decimals: 0
+    update_interval: 5s
+    filters:
+      - or:
+          - throttle: 60s
+          - delta: 20
+    lambda: 'return train::Brain::get().car_lights_ma("${car}");'

@@ -1,0 +1,20 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: a Car board as the locomotive board of TRAIN 25, in place of the hand-wired lamp board (train25-brgs25-loco.yaml).
+# XIAO ESP32-C6, like in the cars. Same job, same lights in Home Assistant: Headlight and Cab light, and the air sensor.
+# STATUS, 1 Jan 2027: it compiles. It has not run in a locomotive yet; #25 still has its hand-wired board.
+# It is NOT a car: put its address in loco_mac in train25.yaml, not in known_cars, and do not pair it.
+# First flash over USB. Later: "Loco Wi-Fi on for update" on the Main board, then update it over Wi-Fi within 10 minutes.
+# ============================================
+
+substitutions:
+  name: train25-brgs25-loco
+  friendly_name: Train25 BRGS25 Loco
+  brain_mac: "AA:BB:CC:00:00:06"   # Train 25's Main board
+  bme280_address: "0x77"           # Adafruit BME280 (most small modules: 0x76)
+
+packages:
+  chip: !include garden-train/car-chip-c6.yaml      # XIAO ESP32-C6; for a XIAO ESP32-S3: car-chip-s3.yaml
+  loco: !include garden-train/loco-common.yaml
+  lamps: !include garden-train/loco-lamps-car-board.yaml

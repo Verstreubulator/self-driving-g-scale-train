@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: the locomotive board in Bachmann #25 (RGS #25), the loco of TRAIN 25. XIAO ESP32-S3.
+# Its plug-in antenna must be fitted: an S3 has no built-in one.
+# Headlight, cab light and the air sensor. Everything else is in garden-train/loco-common.yaml.
+# Power: car power from the loco lead (holes 1 + 4) -> Pololu D36V6F5 -> SB560 -> the XIAO's 5V pin.
+# The brain switches the lamps over the train's radio: put this board's address (shown when you install over USB) in loco_mac in
+# train25.yaml. Install the first time over USB. Later: "Loco Wi-Fi on for update" on the Main
+# board, then update it over Wi-Fi within 10 minutes.
+# ============================================
+
+substitutions:
+  name: train25-brgs25-loco
+  friendly_name: Train25 BRGS25 Loco
+  brain_mac: "AA:BB:CC:00:00:06"   # the radio address of this train's Main board
+  pin_headlight: GPIO1             # D0 on a XIAO ESP32-S3 (C6: GPIO0)
+  pin_cab: GPIO4                   # D3 on a XIAO ESP32-S3 (C6: GPIO21)
+  bme280_address: "0x77"           # Adafruit BME280 (most small modules: 0x76)
+
+packages:
+  chip: !include garden-train/car-chip-s3.yaml
+  loco: !include garden-train/loco-common.yaml
+  lamps: !include garden-train/loco-lamps-pins.yaml   # the hand-wired lamp board

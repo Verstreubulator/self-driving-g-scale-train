@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: the tender of Bachmann #25 (RGS #25), TRAIN 25. A lit tender is a car with its own Car board,
+# so no lamp wire crosses the loco-tender joint. XIAO ESP32-S3 in place of the Car board's XIAO ESP32-C6: same pins; its
+# plug-in antenna must be fitted.
+# No tag reader, so it is never the first or the last car: in known_cars (train25.yaml) it goes BETWEEN the battery car
+# and the caboose. Wi-Fi is off and is turned on only for an update, like every car (garden-train-car-wifi.yaml).
+# ============================================
+substitutions:
+  name: train25-brgs25-tender
+  friendly_name: Train25 BRGS25 Tender
+  addressable_leds: "1"         # no colour strip; 1 = the smallest ESPHome accepts
+  lights_budget_ma: "450"       # the 5 V supply's 0.6 A minus about 0.15 A for the electronics
+  strip_full_ma: "390"          # not used here (no strip)
+  lamps_fitted: "0x0003"        # lamp outputs 0 (front) and 1 (rear), one warm white LED each
+
+packages:
+  chip: !include garden-train/car-chip-s3.yaml      # XIAO ESP32-S3; for a XIAO ESP32-C6: car-chip-c6.yaml
+  car: !include garden-train/car-common.yaml
+  monitor: !include garden-train/car-wifi-monitor.yaml
+
+espnow:
+  channel: !remove              # with Wi-Fi the train radio follows the Wi-Fi channel; ESPHome refuses a fixed one

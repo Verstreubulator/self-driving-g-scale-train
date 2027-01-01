@@ -1,0 +1,1214 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: the Main board (the "brain"), shared by every train. The train's own file (train25.yaml) sets the name,
+# train number, battery limits and passwords. The logic is in brain_logic.h; this file connects it to the board's pins
+# and to Home Assistant.
+# ============================================
+# STATUS, 31 Dec 2026: runs on my real train. One train, one indoor test track, about 5,800 laps in a week.
+#
+# CHIP: each train's file picks the XIAO with one line, `chip: !include garden-train/brain-chip-s3.yaml`.
+# That file holds the board and the GPIO numbers (${pin_...} / ${gpio_...} below).
+#
+# PINS, by XIAO pin (GPIO numbers: S3 / C6). G2 = the Pololu motor driver:
+#   D0  panel LED: off while the motor runs, blinks while charging, steady while the train stands         GPIO1 / GPIO0
+#   D1  G2 PWM (speed), 23 kHz: its harmonics (115 / 138 kHz) stay clear of the tag readers' 125 kHz       GPIO2 / GPIO1
+#   D2  G2 DIR (direction)                                                                               GPIO3 / GPIO2
+#   D3  G2 SLP (high = awake). The dead-man timer pulls it low itself if the control loop stalls.        GPIO4 / GPIO21
+#   D4 SDA, D5 SCL (4.7k pull-ups): INA260 #1 at 0x40 (battery), #2 at 0x41 (motor supply)    GPIO5,6 / GPIO22,23
+#   D6  spare (the chip prints its boot log here)                                                       GPIO43 / GPIO16
+#   D7  G2 FLT, the driver's fault signal (10k pull-up, low = fault), on an interrupt                   GPIO44 / GPIO17
+#   D8  INA260 #2 ALERT (no resistor on the board, so the chip's own pull-up; low = over-current)        GPIO7 / GPIO19
+#   D9  DS18B20 battery temperature (4.7k pull-up)                                                       GPIO8 / GPIO20
+#   D10 stop magnet sensor DRV5023 (10k pull-up, low = magnet), on an interrupt                          GPIO9 / GPIO18
+#
+# DRIVING: Run is OFF after every start; Throttle (the speed) is remembered, Direction starts as Forward. Turn Run on to go,
+# off to stop gently. "Stop at charging point" / "Stop at maintenance point" finish the lap (or drive there) and stop. "Demo" = laps at two speeds, then
+# that same stop. A safety stop stays in force until "Resume" is pressed; Resume only unlocks, then press Run again.
+# HOME ASSISTANT must call the action "ha_heartbeat" every 2 s (one small automation), or "Stop if Home Assistant is lost"
+# must be off: without either, the train does not start, or stops after 5 s. That switch is back ON after every restart.
+# ============================================
+
+substitutions:
+  pack_max_a: "4.5"      # limit for the total battery current (the pack allows 5 A continuous); dims the cars first, then the motor
+  # Set motor_stall_a and motor_alert_a in the file of EVERY train: they depend on its motors. Two motors share one driver.
+  motor_stall_a: "2.0"   # estimated motor current (supply / duty) that counts as jammed after 3 s; 0 = off. Normal for #25: 0.8 A, 1.9 A for
+                         # a moment when starting. Stay well below the motor driver's limit (about 3.6 A), or a jam is never seen
+  charger_min_a: "0.015" # standing still with the battery giving less than this = on the charger. The Main board
+                         # alone takes 0.030-0.032 A at 24 V (measured), so this is half of it
+  known_cars: ""         # this train's cars by radio address (MAC), front to last, comma-separated (set in the train's file).
+                         # Empty = Pair takes the first unpaired car that answers
+  loco_mac: ""           # the locomotive board (lamps + air sensor) by radio address; it only takes the headlight and cab light (set in the train's file)
+  charging_card: "0"     # "Stop at charging point": number of the card under the front reader at the charging point (0 = none)
+  slow_card: "0"         # and of the card about 5 ft before it, where the locomotive has left the curve; both can be changed in Home Assistant
+  early_card: "0"        # and of a card about 9 ft before that one: over 70 % the train eases down to 70 % there (0 = none)
+  maintenance_card: "0"        # "Stop at maintenance point" (the place to work on the train): its own three cards, the same way
+  maintenance_slow_card: "0"
+  maintenance_early_card: "0"
+  motor_max_v: "18"      # the most the motor ever gets: cruise control may go over full_speed_v uphill, up to this
+  lowest_speed: "0"      # normal running is never slower than this (% of full_speed_v); ramps and the last feet to a stop are. A speed, not a voltage: cruise control may give less volts downhill. 0 = none
+  full_speed_v: "18"     # volts at the motor at 100 % (a limit for this locomotive); the same speed at every battery level
+  track_cards: ""        # the cards in driving order and their distance from the first one in feet, "5660035:0,5610768:2.8"
+  track_lap_ft: "0"      # length of the whole lap in feet. All three (cards, length, lap_times) are needed for the derailment stop and cruise control
+  # The curves, for the adaptive cruise control (adaptive_cruise.h): "from-to:points in the curve:points on the straight after it",
+  # feet as in track_cards, points of the speed setting on top of it. Empty = the simple cruise control (cruise.h)
+  track_turns: ""
+  # Cruise control by speed (speed_hold.h), used instead of the two above when both are set. Measured per locomotive
+  odometer_start_ft: "0" # what the odometer and the driving hours start with on a new board; a changed value sets both again
+  odometer_start_h: "0"
+  motor_ohm: "0"         # resistance of the motor and its wiring
+  motor_v_per_fps: "0"   # volts the motor needs for each foot per second, without its resistance
+  # Two things the motor can't tell by itself (speed_hold.h). Each belongs to the locomotive; 0 = off, not measured
+  slower_in_turns: "0"   # % slower than its wheels say in a tight turn (track_turns), for each ft/s of speed; start value of the setting in Home Assistant
+  slower_when_cold: "0"  # % slower at the same volts after a long rest; start value of the setting in Home Assistant
+  motor_usual_w: "0"     # heat in the motor (amps x amps x ohms) at which motor_v_per_fps was measured
+  motor_warm_up_s: "850" # how slowly it warms up and cools down
+  turn_point_ft: "2.35"  # the train slows down when this point, so far ahead of the front reader, is in the turn: about the nose of the locomotive. Measured 30 Dec 2026 (it was 0.85: the correction came 1.5 ft too late)
+  loco_nose_ft: "2.5"    # from the front reader to the front of the locomotive
+  loco_wheels_ft: "1.8"  # from there back to its last driving wheels (1.4), and a little more, so they are surely out of the curve
+  turn_lead_ft: "2.1"    # so far before the curve the voltage for it is set
+  lap_times: ""          # normal lap times by speed, "45:17.3,60:12.5" (% : seconds): the demo stops when a lap takes over
+                         # 17 % longer (derailed?). Empty = no lap check, no derailment stop, no cruise control
+  lap_times_ft: "0"      # length in feet of the lap on which lap_times were measured; keep it when the track changes. 0 = the same as track_lap_ft
+  car_names: ""          # everyday names for "Cars connected", comma-separated, same order as known_cars; empty = "car 1", "car 2" ...
+  charge_done_a: "0.10"  # panel LED: blinks while the battery takes more than this from the charger; at or below =
+                         # charged. It stops blinking only 30 % closer to zero, so it can't flicker
+
+esphome:
+  name: ${name}
+  min_version: 2026.12.1
+  friendly_name: ${friendly_name}
+  includes:
+    - garden-train/train_proto.h
+    - garden-train/charger_watch.h
+    - garden-train/station_stop.h
+    - garden-train/demo_run.h
+    - garden-train/derail_watch.h
+    - garden-train/cruise.h
+    - garden-train/adaptive_cruise.h
+    - garden-train/speed_hold.h
+    - garden-train/brain_logic.h
+  on_boot:
+    - priority: -200             # after ESPHome's own setup, ESP-NOW (the radio, priority -100) included
+      then:
+        - lambda: |-
+            auto &b = train::Brain::get();
+            b.bind(${train_number}, id(motor_pwm), id(motor_dir), id(motor_slp), (gpio_num_t) ${gpio_slp}, (gpio_num_t) ${gpio_flt}, (gpio_num_t) ${gpio_stop},
+                   id(i2c_bus), id(run_switch), id(stop_at_tag_text), id(stop_reason), id(front_tag), id(rear_tag));
+            b.set_limits(${pack_low_v}, ${pack_hot_c}, ${pack_max_a}, ${motor_alert_a}, ${motor_stall_a});
+            b.set_charger_min_a(${charger_min_a});
+            b.set_known_cars("${known_cars}");
+            b.set_car_names("${car_names}");
+            b.set_loco("${loco_mac}");
+            b.set_max(id(max_throttle).state);
+            b.set_accel(id(acceleration).state);
+            b.set_decel(id(deceleration).state);
+            b.set_tag_timeout(id(tag_timeout).state);
+            b.set_station_cards(train::StationStop::CHARGING, id(charging_card).state, id(slow_card).state, id(early_card).state);
+            b.set_station_cards(train::StationStop::MAINTENANCE, id(maintenance_card).state, id(maintenance_slow_card).state, id(maintenance_early_card).state);
+            b.set_crawl(id(crawl_speed).state);
+            b.set_min_run(id(lowest_speed).state);
+            b.set_throttle(id(throttle).state);
+            b.set_full_v(${full_speed_v});
+            b.set_motor_max_v(${motor_max_v});
+            b.set_lap_times("${lap_times}", ${lap_times_ft}, ${track_lap_ft});
+            b.set_track("${track_cards}", ${track_lap_ft});
+            b.set_turns("${track_turns}", ${track_lap_ft}, ${loco_nose_ft}, ${loco_wheels_ft}, ${turn_lead_ft});
+            b.set_turn_boost(id(turn_boost).state);
+            b.set_odometer(${odometer_start_ft}, ${odometer_start_h});
+            b.set_motor_model(${motor_ohm}, ${motor_v_per_fps});
+            b.set_motor_warmth(id(slower_when_cold).state, ${motor_usual_w}, ${motor_warm_up_s});
+            b.set_motor_turns("${track_turns}", ${track_lap_ft}, ${turn_point_ft});
+            b.set_turn_slip(id(slower_in_turns).state);
+            b.set_track_speed(id(track_speed).state);
+            b.set_derail_stop(id(derail_stop).state);
+            b.set_cruise(id(cruise_switch).state);
+            b.set_demo_first(id(demo_first_speed).state, id(demo_first_laps).state);
+            b.set_demo_second(id(demo_second_speed).state, id(demo_second_laps).state);
+            b.set_check_cars(id(check_cars).state);
+            b.set_stop_ha_lost(id(stop_ha_lost).state);
+            b.set_dim_readers(id(dim_readers).state);
+            b.set_require_tags(id(require_tags).state);
+            b.set_tag_callback([](int car, const char *reader, uint32_t tag, uint32_t seq, uint32_t age_ms) {
+              id(tag_event).execute(car, std::string(reader), std::to_string(tag), (int) seq, (int) age_ms);
+            });
+            b.set_motor_log_callback([](std::string readings) { id(motor_event).execute(readings); });
+            b.setup();   // also arms the INA260 #2 over-current alert (re-checked every 10 s)
+
+# esp32: board and framework are in the chip file (brain-chip-s3.yaml).
+
+logger:
+  level: INFO
+  hardware_uart: USB_SERIAL_JTAG
+
+preferences:
+  flash_write_interval: never    # brain_logic.h saves the settings itself, only while the motor driver sleeps
+
+safe_mode:
+  storage: rtc                   # counts failed starts in RTC memory, not in flash: a flash write could come
+                                 # while the train runs. It survives a crash or watchdog reset, but not a
+                                 # power cut
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE          # no naps, or messages from the cars are missed
+  reboot_timeout: 0s             # a train must keep running (and stop safely) without Wi-Fi
+  post_connect_roaming: false    # no channel scans after connecting: a scan takes the radio away from the cars
+  # no ap: block, so it never opens its own hotspot
+
+api:
+  actions:
+    - action: ha_heartbeat       # Home Assistant calls this every 2 s; 5 s without it = "Home Assistant lost"
+      then:
+        - lambda: 'train::Brain::get().ha_heartbeat();'
+
+espnow:                          # follows the Wi-Fi channel (11)
+  on_receive:
+    - then:
+        - lambda: 'train::Brain::get().on_frame(info.src_addr, data, size);'
+  on_broadcast:
+    - then:
+        - lambda: 'train::Brain::get().on_frame(info.src_addr, data, size);'
+  on_unknown_peer:
+    - then:
+        - lambda: 'train::Brain::get().on_frame(info.src_addr, data, size);'
+
+interval:
+  - interval: 20ms
+    then:
+      - lambda: 'train::Brain::get().tick();'
+  - interval: 500ms                # panel LED (D0): moving = off; charging = blink (0.5 s on, 0.5 s off);
+    then:                          # standing, charged or not on the charger = steady on
+      - lambda: |-
+          static bool charging = false, blink = false;
+          auto &b = train::Brain::get();
+          float i = b.pack_i();
+          if (!b.on_charger() || std::isnan(i)) charging = false;
+          else if (i < -${charge_done_a}) charging = true;
+          else if (i > -${charge_done_a} * 0.7f) charging = false;   // gap, so a reading near the limit can't flicker it
+          blink = !blink;
+          bool lit = b.duty() > 0.0f ? false : (charging ? blink : true);
+          if (lit) id(power_led).turn_on(); else id(power_led).turn_off();
+
+script:
+  # Every new tag read also goes to Home Assistant as an event, with a running count as its number.
+  - id: tag_event
+    mode: parallel
+    parameters:
+      car: int
+      reader: string
+      tag: string
+      seq: int
+      age_ms: int
+    then:
+      - homeassistant.event:
+          event: esphome.garden_train_tag
+          data:
+            train: "${train_number}"
+            car: !lambda 'return car;'
+            reader: !lambda 'return reader;'
+            tag: !lambda 'return tag;'
+            seq: !lambda 'return seq;'
+            age_ms: !lambda 'return age_ms;'
+            seen_ms: !lambda 'return (uint32_t) (millis() - age_ms);'   # the train's own clock: no Wi-Fi delay in it
+  # For tests: the motor readings, eight a second, sent 8 at a time (switch "Motor log")
+  - id: motor_event
+    mode: parallel
+    parameters:
+      readings: string
+    then:
+      - homeassistant.event:
+          event: esphome.garden_train_motor
+          data:
+            train: "${train_number}"
+            readings: !lambda 'return readings;'
+
+i2c:
+  id: i2c_bus
+  sda: ${pin_sda}
+  scl: ${pin_scl}
+  frequency: 400kHz
+
+one_wire:
+  - platform: gpio
+    pin: ${pin_dq}               # D9 DS18B20
+
+output:
+  - platform: gpio
+    pin: ${pin_led}                # D0 -> J12 pin 3 -> 330 ohm -> green panel LED -> GND (J12 pin 2)
+    id: power_led
+  - platform: ledc
+    pin: ${pin_pwm}              # D1 -> R13 -> G2 PWM
+    id: motor_pwm
+    frequency: 23000Hz           # above hearing, and clear of the tag readers' 125 kHz
+  - platform: gpio
+    pin:
+      number: ${pin_dir}         # D2 -> G2 DIR
+      ignore_strapping_warning: ${dir_strapping}   # true on the S3 (GPIO3); ESPHome refuses it on the C6's GPIO2
+    id: motor_dir
+  - platform: gpio
+    pin: ${pin_slp}              # D3 -> G2 SLP
+    id: motor_slp
+  # Lights: HA light entities -> the brain -> every car (MSG_LIGHTS)
+  - platform: template
+    id: lamps_out
+    type: float
+    write_action:
+      - lambda: 'train::Brain::get().set_lamps(state);'
+  - platform: template
+    id: strip_r
+    type: float
+    write_action:
+      - lambda: 'train::Brain::get().set_strip(0, state);'
+  - platform: template
+    id: strip_g
+    type: float
+    write_action:
+      - lambda: 'train::Brain::get().set_strip(1, state);'
+  - platform: template
+    id: strip_b
+    type: float
+    write_action:
+      - lambda: 'train::Brain::get().set_strip(2, state);'
+  # The loco's two lamps, sent to the locomotive board by radio (loco_mac), each dimmable and on its own
+  - platform: template
+    id: headlight_out
+    type: float
+    write_action:
+      - lambda: 'train::Brain::get().set_headlight(state);'
+  - platform: template
+    id: cab_light_out
+    type: float
+    write_action:
+      - lambda: 'train::Brain::get().set_cab_light(state);'
+
+light:
+  - platform: monochromatic
+    name: "Headlight"
+    id: headlight
+    output: headlight_out
+    default_transition_length: 0s   # one radio message per change
+    restore_mode: RESTORE_DEFAULT_ON   # its last setting; ON (full) the first time
+  - platform: monochromatic
+    name: "Cab light"
+    id: cab_light
+    output: cab_light_out
+    default_transition_length: 0s
+    restore_mode: RESTORE_DEFAULT_OFF  # its last setting; OFF the first time
+  - platform: monochromatic
+    name: "Car lamps"
+    id: car_lamps
+    output: lamps_out
+    default_transition_length: 0s   # one radio message per change, not a stream of them
+    restore_mode: ALWAYS_OFF
+  - platform: rgb
+    name: "Light strips"
+    id: light_strips
+    red: strip_r
+    green: strip_g
+    blue: strip_b
+    gamma_correct: 1.0              # the cars apply their own gamma
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+
+switch:
+  - platform: template
+    name: "Run"
+    id: run_switch
+    optimistic: true
+    restore_mode: ALWAYS_OFF        # never moves by itself after a restart
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_run(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_run(false);'
+  - platform: template
+    name: "Dim reader cars"      # ON = the front and last car dim like the others; OFF = their lamps
+    id: dim_readers              # and strip only fully on or off, in case dimming disturbs the readers
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_dim_readers(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_dim_readers(false);'
+  # Every light on the train together, each group at its own level (the three "... level" numbers).
+  # Shows ON while any light is on, so switching it off always makes the whole train dark.
+  - platform: template
+    name: "All lights"
+    id: all_lights
+    lambda: |-
+      return id(headlight).remote_values.is_on() || id(cab_light).remote_values.is_on() ||
+             id(car_lamps).remote_values.is_on() || id(light_strips).remote_values.is_on() || id(end_lights).state;
+    turn_on_action:
+      - light.turn_on: {id: headlight, brightness: !lambda 'return id(level_head_tail).state / 100.0f;'}
+      - light.turn_on: {id: cab_light, brightness: !lambda 'return id(level_outside).state / 100.0f;'}
+      - light.turn_on: {id: car_lamps, brightness: !lambda 'return id(level_outside).state / 100.0f;'}
+      - light.turn_on: {id: light_strips, brightness: !lambda 'return id(level_inside).state / 100.0f;'}
+      - switch.turn_on: end_lights
+    turn_off_action:
+      - light.turn_off: headlight
+      - light.turn_off: cab_light
+      - light.turn_off: car_lamps
+      - light.turn_off: light_strips
+      - switch.turn_off: end_lights
+  - platform: template
+    name: "Stop at charging point"   # ON = slow down at the slow-down card, stop at the charging point card, then Run off
+    id: stop_at_charging_point       # and this switch goes off by itself. OFF = cancel. Works without Home Assistant
+    icon: mdi:map-marker-check
+    lambda: 'return train::Brain::get().station_active(train::StationStop::CHARGING);'
+    turn_on_action:
+      - lambda: |-
+          auto &b = train::Brain::get();
+          if (b.safety_stop()) return;
+          if (b.in_reverse()) id(run_switch).turn_off();      // only a gentle stop; station_go() then refuses and says why
+          if (b.station_go(train::StationStop::CHARGING)) {
+            id(stop_at_charging_point).publish_state(true);   // before Run: Home Assistant's cable check looks at it
+            id(run_switch).turn_on();
+          }
+    turn_off_action:
+      - lambda: 'train::Brain::get().station_cancel(train::StationStop::CHARGING);'
+  - platform: template
+    name: "Stop at maintenance point"   # the same for the place where the train is worked on
+    id: stop_at_maintenance_point
+    icon: mdi:wrench
+    lambda: 'return train::Brain::get().station_active(train::StationStop::MAINTENANCE);'
+    turn_on_action:
+      - lambda: |-
+          auto &b = train::Brain::get();
+          if (b.safety_stop()) return;
+          if (b.in_reverse()) id(run_switch).turn_off();      // only a gentle stop; station_go() then refuses and says why
+          if (b.station_go(train::StationStop::MAINTENANCE)) {
+            id(stop_at_maintenance_point).publish_state(true);   // before Run: Home Assistant's cable check looks at it
+            id(run_switch).turn_on();
+          }
+    turn_off_action:
+      - lambda: 'train::Brain::get().station_cancel(train::StationStop::MAINTENANCE);'
+  - platform: template
+    name: "Demo"                     # ON = the demo runs (demo_run.h); goes off by itself. OFF = a gentle stop
+    id: demo_switch
+    icon: mdi:train
+    lambda: 'return train::Brain::get().demo_active();'
+    turn_on_action:
+      - lambda: |-
+          if (train::Brain::get().demo_start()) {
+            id(demo_switch).publish_state(true);              // before Run: Home Assistant's cable check looks at it
+            id(run_switch).turn_on();
+          }
+    turn_off_action:
+      - lambda: 'if (train::Brain::get().demo_active()) id(run_switch).turn_off();'
+  - platform: template
+    name: "End lights"
+    id: end_lights
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_end_lights(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_end_lights(false);'
+  - platform: template
+    name: "Stop if a car goes silent"
+    id: check_cars
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_check_cars(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_check_cars(false);'
+  - platform: template
+    name: "Stop if Home Assistant is lost"
+    id: stop_ha_lost
+    optimistic: true
+    restore_mode: ALWAYS_ON          # back ON at every start, whatever it was before
+    entity_category: config
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_stop_ha_lost(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_stop_ha_lost(false);'
+  - platform: template
+    name: "Stop if the front reader is silent"   # the LEADING reader: the last car's in reverse
+    id: require_tags
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF   # OFF until tags are laid on the track
+    entity_category: config
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_require_tags(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_require_tags(false);'
+  - platform: template
+    name: "Stop if the train derails"   # too slow between two cards, or no card in time (derail_watch.h); needs track_cards
+    id: derail_stop
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    entity_category: config
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_derail_stop(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_derail_stop(false);'
+  - platform: template
+    name: "Motor log"           # every motor reading to Home Assistant as an event, for tests; off after every start
+    entity_category: diagnostic
+    icon: mdi:chart-bell-curve
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_motor_log(true);'
+    on_turn_off:
+      - lambda: 'train::Brain::get().set_motor_log(false);'
+  - platform: template
+    name: "Cruise control"      # holds the real speed: more volts uphill, fewer downhill (cruise.h); forward only; needs track_cards
+    id: cruise_switch
+    icon: mdi:car-cruise-control
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+    on_turn_on:
+      - lambda: 'train::Brain::get().set_cruise(true);'
+    on_turn_off:
+      - lambda: |-
+          // Without cruise control the Throttle decides. Keep the present speed: a Throttle left at 100 % would send the train off (30 Dec 2026)
+          float now = train::Brain::get().duty();
+          if (now > 0 && !train::Brain::get().in_reverse() && !train::Brain::get().demo_active() && id(throttle).state > now + 1)
+            id(throttle).make_call().set_value(roundf(now)).perform();
+      - lambda: 'train::Brain::get().set_cruise(false);'
+
+number:
+  - platform: template
+    name: "Track speed"          # cruise control holds this real speed (speed_hold.h); 0 = the speed the Throttle stands for
+    id: track_speed
+    icon: mdi:speedometer
+    optimistic: true
+    min_value: 0
+    max_value: 2.6
+    step: 0.01
+    initial_value: 0
+    restore_value: true
+    unit_of_measurement: "ft/s"
+    mode: box
+    on_value:
+      - lambda: |-
+          // Without cruise control the Throttle decides. Keep the present speed: a Throttle left at 100 % would send the train off (30 Dec 2026)
+          float now = train::Brain::get().duty();
+          if (x <= 0 && id(cruise_switch).state && now > 0 && !train::Brain::get().in_reverse() && !train::Brain::get().demo_active() && id(throttle).state > now + 1)
+            id(throttle).make_call().set_value(roundf(now)).perform();
+      - lambda: 'train::Brain::get().set_track_speed(x);'
+  - platform: template
+    name: "Turn boost"           # this much faster into and through the curves, with cruise control on (adaptive_cruise.h); 0 = the same speed everywhere
+    id: turn_boost
+    icon: mdi:car-speed-limiter
+    entity_category: config
+    optimistic: true
+    min_value: 0
+    max_value: 15
+    step: 1
+    initial_value: 0
+    restore_value: true
+    unit_of_measurement: "%"
+    on_value:
+      - lambda: 'train::Brain::get().set_turn_boost(x);'
+  - platform: template
+    name: "Slower in turns"      # cruise control gives a little more in turns: the train is this much slower there than its wheels say, for each ft/s (speed_hold.h); 0 = off
+    id: slower_in_turns
+    icon: mdi:rotate-right
+    entity_category: config
+    optimistic: true
+    min_value: 0
+    max_value: 5
+    step: 0.1
+    initial_value: ${slower_in_turns}
+    restore_value: true
+    unit_of_measurement: "%"
+    mode: box
+    on_value:
+      - lambda: 'train::Brain::get().set_turn_slip(x);'
+  - platform: template
+    name: "Slower when cold"     # cruise control gives a little more after a long rest (speed_hold.h); 0 = off
+    id: slower_when_cold
+    icon: mdi:thermometer-low
+    entity_category: config
+    optimistic: true
+    min_value: 0
+    max_value: 6
+    step: 0.1
+    initial_value: ${slower_when_cold}
+    restore_value: true
+    unit_of_measurement: "%"
+    mode: box
+    on_value:
+      - lambda: 'train::Brain::get().set_motor_warmth(x, ${motor_usual_w}, ${motor_warm_up_s});'
+  - platform: template
+    name: "Car to update"        # place in the train, 1 = front car; used by "Car Wi-Fi on for update"
+    id: car_to_update
+    entity_category: config
+    optimistic: true
+    min_value: 1
+    max_value: 8
+    step: 1
+    initial_value: 1
+    mode: box
+  - platform: template
+    name: "Throttle"
+    id: throttle
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 40
+    restore_value: true         # remembered; Run is always off after a start, so nothing moves by itself
+    unit_of_measurement: "%"
+    mode: slider
+    on_value:
+      - lambda: 'train::Brain::get().set_throttle(x);'
+      - lambda: 'if (x > 0 && x < id(lowest_speed).state) id(throttle).make_call().set_value(id(lowest_speed).state).perform();'   # show the speed it really runs
+  - platform: template
+    name: "Max throttle"
+    id: max_throttle
+    optimistic: true
+    min_value: 0
+    max_value: 100
+    step: 1
+    initial_value: 100
+    restore_value: true
+    unit_of_measurement: "%"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_max(x);'
+  - platform: template
+    name: "Acceleration"
+    id: acceleration
+    optimistic: true
+    min_value: 1
+    max_value: 50
+    step: 1
+    initial_value: 10
+    restore_value: true
+    unit_of_measurement: "%/s"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_accel(x);'
+  - platform: template
+    name: "Deceleration"         # Run off or a lower throttle; the automatic safety stops keep their own rates
+    id: deceleration
+    optimistic: true
+    min_value: 5
+    max_value: 50
+    step: 1
+    initial_value: 10
+    restore_value: true
+    unit_of_measurement: "%/s"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_decel(x);'
+  - platform: template
+    name: "Front reader timeout"
+    id: tag_timeout
+    optimistic: true
+    min_value: 2
+    max_value: 120
+    step: 1
+    initial_value: 10
+    restore_value: true
+    unit_of_measurement: s
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_tag_timeout(x);'
+  - platform: template
+    name: "Lowest speed"           # normal running is never slower; ramps, the last feet to a stop and reverse may be
+    id: lowest_speed
+    icon: mdi:speedometer-slow
+    optimistic: true
+    min_value: 0
+    max_value: 80
+    step: 1
+    initial_value: ${lowest_speed}
+    restore_value: true
+    unit_of_measurement: "%"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_min_run(x); if (id(throttle).state > 0 && id(throttle).state < x) id(throttle).make_call().set_value(x).perform();'
+  - platform: template
+    name: "Crawl speed"            # between the slow-down card and the charging point
+    id: crawl_speed
+    icon: mdi:snail
+    optimistic: true
+    min_value: 22
+    max_value: 50
+    step: 1
+    initial_value: 36
+    restore_value: true
+    unit_of_measurement: "%"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_crawl(x);'
+  - platform: template
+    name: "Demo first speed"
+    id: demo_first_speed
+    icon: mdi:speedometer-slow
+    optimistic: true
+    min_value: 25
+    max_value: 100
+    step: 1
+    initial_value: 65
+    restore_value: true
+    unit_of_measurement: "%"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_demo_first(x, id(demo_first_laps).state);'
+      - lambda: 'if (x > 0 && x < id(lowest_speed).state) id(demo_first_speed).make_call().set_value(id(lowest_speed).state).perform();'   # show the speed it really runs
+  - platform: template
+    name: "Demo first laps"
+    id: demo_first_laps
+    icon: mdi:repeat
+    optimistic: true
+    min_value: 0
+    max_value: 50
+    step: 1
+    initial_value: 5
+    restore_value: true
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_demo_first(id(demo_first_speed).state, x);'
+  - platform: template
+    name: "Demo second speed"
+    id: demo_second_speed
+    icon: mdi:speedometer
+    optimistic: true
+    min_value: 25
+    max_value: 100
+    step: 1
+    initial_value: 75
+    restore_value: true
+    unit_of_measurement: "%"
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_demo_second(x, id(demo_second_laps).state);'
+      - lambda: 'if (x > 0 && x < id(lowest_speed).state) id(demo_second_speed).make_call().set_value(id(lowest_speed).state).perform();'   # show the speed it really runs
+  - platform: template
+    name: "Demo second laps"
+    id: demo_second_laps
+    icon: mdi:repeat
+    optimistic: true
+    min_value: 0
+    max_value: 50
+    step: 1
+    initial_value: 5
+    restore_value: true
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_demo_second(id(demo_second_speed).state, x);'
+  # Levels for "All lights", kept over a restart. Moving one changes lights that are already on at once.
+  - platform: template
+    name: "Headlight and tail lights level"
+    id: level_head_tail
+    icon: mdi:brightness-6
+    optimistic: true
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 80
+    restore_value: true
+    unit_of_measurement: "%"
+    mode: slider
+    on_value:
+      - lambda: 'train::Brain::get().set_end_level(x / 100.0f);'
+      - if:
+          condition: {light.is_on: headlight}
+          then:
+            - light.turn_on: {id: headlight, brightness: !lambda 'return x / 100.0f;'}
+  - platform: template
+    name: "Outside lamps level"     # car lamps and the loco's cab light
+    id: level_outside
+    icon: mdi:brightness-6
+    optimistic: true
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 60
+    restore_value: true
+    unit_of_measurement: "%"
+    mode: slider
+    on_value:
+      - if:
+          condition: {light.is_on: car_lamps}
+          then:
+            - light.turn_on: {id: car_lamps, brightness: !lambda 'return x / 100.0f;'}
+      - if:
+          condition: {light.is_on: cab_light}
+          then:
+            - light.turn_on: {id: cab_light, brightness: !lambda 'return x / 100.0f;'}
+  - platform: template
+    name: "Inside lights level"       # the strips inside the cars
+    id: level_inside
+    icon: mdi:brightness-6
+    optimistic: true
+    min_value: 5
+    max_value: 100
+    step: 5
+    initial_value: 40
+    restore_value: true
+    unit_of_measurement: "%"
+    mode: slider
+    on_value:
+      - if:
+          condition: {light.is_on: light_strips}
+          then:
+            - light.turn_on: {id: light_strips, brightness: !lambda 'return x / 100.0f;'}
+
+select:
+  - platform: template
+    name: "Direction"
+    id: direction
+    optimistic: true
+    options: ["Forward", "Reverse"]
+    initial_option: "Forward"
+    on_value:
+      - lambda: 'train::Brain::get().set_reverse(x == "Reverse");'   # while running: stops and turns Run off
+
+text:
+  - platform: template
+    name: "Stop at tag"          # one-shot: cleared when the train stops there
+    id: stop_at_tag_text
+    optimistic: true
+    mode: text
+    max_length: 12
+    on_value:
+      - lambda: 'train::Brain::get().set_stop_at_tag(x);'
+  - platform: template
+    name: "Charging point card"
+    id: charging_card
+    icon: mdi:ev-station
+    optimistic: true
+    restore_value: true
+    initial_value: ${charging_card}
+    mode: text
+    max_length: 12
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_station_cards(train::StationStop::CHARGING, x, id(slow_card).state, id(early_card).state);'
+  - platform: template
+    name: "Slow-down card"         # about 5 ft before the charging point card
+    id: slow_card
+    icon: mdi:turtle
+    optimistic: true
+    restore_value: true
+    initial_value: ${slow_card}
+    mode: text
+    max_length: 12
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_station_cards(train::StationStop::CHARGING, id(charging_card).state, x, id(early_card).state);'
+  - platform: template
+    name: "Early slow-down card"   # the card before the slow-down card, for speeds over 70 %; 0 = none
+    id: early_card
+    icon: mdi:rabbit
+    optimistic: true
+    restore_value: true
+    initial_value: ${early_card}
+    mode: text
+    max_length: 12
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_station_cards(train::StationStop::CHARGING, id(charging_card).state, id(slow_card).state, x);'
+  - platform: template
+    name: "Maintenance point card"
+    id: maintenance_card
+    icon: mdi:wrench
+    optimistic: true
+    restore_value: true
+    initial_value: ${maintenance_card}
+    mode: text
+    max_length: 12
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_station_cards(train::StationStop::MAINTENANCE, x, id(maintenance_slow_card).state, id(maintenance_early_card).state);'
+  - platform: template
+    name: "Maintenance slow-down card"         # about 5 ft before the maintenance point card
+    id: maintenance_slow_card
+    icon: mdi:turtle
+    optimistic: true
+    restore_value: true
+    initial_value: ${maintenance_slow_card}
+    mode: text
+    max_length: 12
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_station_cards(train::StationStop::MAINTENANCE, id(maintenance_card).state, x, id(maintenance_early_card).state);'
+  - platform: template
+    name: "Maintenance early slow-down card"   # the card before the slow-down card, for speeds over 70 %; 0 = none
+    id: maintenance_early_card
+    icon: mdi:rabbit
+    optimistic: true
+    restore_value: true
+    initial_value: ${maintenance_early_card}
+    mode: text
+    max_length: 12
+    entity_category: config
+    on_value:
+      - lambda: 'train::Brain::get().set_station_cards(train::StationStop::MAINTENANCE, id(maintenance_card).state, id(maintenance_slow_card).state, x);'
+
+button:
+  - platform: template
+    name: "Emergency stop"       # motor power off at once, Run off; Resume, then Run, to drive again
+    on_press:
+      - lambda: 'train::Brain::get().emergency_stop();'
+  - platform: template
+    name: "Resume"               # a person only: clears every safety stop and a hold
+    on_press:
+      - lambda: 'train::Brain::get().resume();'
+  - platform: template
+    name: "Release hold"         # clears ONLY a stop-at-tag hold (for an automatic dispatcher)
+    on_press:
+      - lambda: 'train::Brain::get().release_hold();'
+  - platform: template
+    name: "Pair whole train"     # the known_cars list, front to last, one press; every car may stay powered
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().pair_whole_train();'
+  - platform: template
+    name: "Pair front car"       # only with no cars paired; accepts ONE unpaired car within 60 s (with known_cars: only the listed one)
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().pair(train::PAIR_FRONT);'
+  - platform: template
+    name: "Pair next car"
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().pair(train::PAIR_NEXT);'
+  - platform: template
+    name: "Pair last car"        # the rear reader and the end lights
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().pair(train::PAIR_LAST);'
+  - platform: template
+    name: "Forget all cars"      # also tells each car to forget this brain
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().forget_cars();'
+  - platform: template
+    name: "Car Wi-Fi on for update"   # the car set in "Car to update" turns Wi-Fi on for 10 min
+    entity_category: config
+    on_press:
+      - lambda: 'train::Brain::get().update_car((int) id(car_to_update).state);'
+  - platform: restart
+    name: "Restart"
+    entity_category: config
+
+binary_sensor:
+  # Driver fault and stop magnet: display only (the stop itself comes from the interrupts in brain_logic.h)
+  - platform: template
+    name: "Motor driver fault"
+    lambda: 'return train::Brain::get().fault_level();'
+  - platform: template
+    name: "Stop magnet"
+    lambda: 'return train::Brain::get().magnet_level();'
+  - platform: template
+    name: "Loco connected"       # the locomotive board heard within 6 s (only with loco_mac set; never stops the train)
+    lambda: 'return train::Brain::get().loco_connected();'
+  - platform: gpio
+    pin:
+      number: ${pin_alert}       # D8 <- INA260 #2 ALERT (open drain)
+      inverted: true
+      mode:
+        input: true
+        pullup: true             # the board has no pull-up on ALERT2; without this the pin floats
+    use_interrupt: false         # a level behind a 300 ms filter: polling is enough (the brain owns the interrupts)
+    name: "Motor over-current"
+    filters:
+      - delayed_on: 300ms        # a start-up surge is not a stall
+    on_state:
+      - lambda: 'train::Brain::get().set_overcurrent(x);'
+  - platform: template
+    name: "Safety stop"          # any safety stop in force (Resume clears it)
+    lambda: 'return train::Brain::get().safety_stop();'
+  - platform: template
+    name: "On charger"           # worked out from the pack current (charger_watch.h); Run is refused while it is on
+    device_class: plug
+    lambda: 'return train::Brain::get().on_charger();'
+  - platform: template
+    name: "Held at tag"          # stopped at the chosen tag (Release hold clears it)
+    lambda: 'return train::Brain::get().held();'
+  - platform: template
+    name: "Pairing"
+    lambda: 'return train::Brain::get().pairing();'
+    entity_category: diagnostic
+
+text_sensor:
+  - platform: template
+    id: stop_reason
+    name: "Status"
+  - platform: template
+    id: front_tag
+    name: "Front reader tag"
+  - platform: template
+    id: rear_tag
+    name: "Rear reader tag"
+  - platform: template
+    name: "Cars"                 # "1 front: MAC; 2: MAC; 3 last: MAC | pairing state"
+    entity_category: diagnostic
+    update_interval: 2s
+    lambda: 'return train::Brain::get().roster_text();'
+  - platform: template
+    name: "Cars connected"       # which car reports in, by name: "battery car: connected, ... caboose: NOT CONNECTED"
+    update_interval: 2s
+    lambda: 'return train::Brain::get().cars_connected_text();'
+
+sensor:
+  # The brain uses EVERY reading (on_raw_value: before the filters); Home Assistant gets a 10 s average (6 values a
+  # minute per sensor, not one or eight a second), which keeps its database small.
+  - platform: ina260
+    address: 0x40
+    update_interval: 1s
+    bus_voltage:
+      name: "Pack voltage"
+      filters:
+        - throttle_average: 10s
+      on_raw_value:
+        - lambda: 'train::Brain::get().set_pack_v(x);'
+    current:
+      name: "Pack current"
+      filters:
+        - throttle_average: 10s
+      on_raw_value:
+        - lambda: 'train::Brain::get().set_pack_i(x);'
+    power:
+      name: "Pack power"
+      filters:
+        - throttle_average: 10s
+  - platform: ina260
+    address: 0x41
+    update_interval: 125ms         # the cruise control and the motor supply watch (motor pumping energy back, Q1 turning off) needs fast readings
+    bus_voltage:
+      name: "Motor supply voltage"
+      filters:
+        - throttle_average: 10s
+      on_raw_value:
+        - lambda: 'train::Brain::get().set_motor_v(x);'
+    current:
+      name: "Motor current"
+      filters:
+        - throttle_average: 10s
+      on_raw_value:
+        - lambda: 'train::Brain::get().set_motor_i(x);'
+    power:
+      name: "Motor power"
+      filters:
+        - throttle_average: 10s
+  - platform: dallas_temp
+    name: "Pack temperature"
+    update_interval: 10s
+    filters:
+      - or:                        # HA: every minute, or at once on a 0.5 °C change
+          - throttle: 60s
+          - delta: 0.5
+    on_raw_value:
+      - lambda: 'train::Brain::get().set_pack_temp(x);'
+  - platform: internal_temperature
+    name: "Brain chip temperature"   # the S3 is rated to 65 °C, and the battery car can get warm in the sun
+    update_interval: 30s
+  - platform: template
+    name: "Stop code"            # 0 = none; 1-19 ramped stops, 20+ motor off (the list is in brain_logic.h)
+    accuracy_decimals: 0
+    update_interval: 1s
+    lambda: 'return train::Brain::get().stop_code();'
+  - platform: template
+    name: "Motor duty"
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 1s
+    filters:
+      - or:                        # Home Assistant every 10 s, or at once on a 10-point change
+          - throttle: 10s
+          - delta: 10
+    lambda: 'return train::Brain::get().duty();'
+  - platform: template
+    name: "Motor drive voltage"  # what the motor gets now (calculated: share of full speed x full_speed_v)
+    unit_of_measurement: V
+    device_class: voltage
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 1s
+    lambda: 'return train::Brain::get().motor_out_v();'
+    filters:
+      - or:
+          - throttle: 60s
+          - delta: 0.1
+  - platform: template
+    name: "Car lights limit"     # 100 % = not limited by the battery current limit
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 5s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().lights_limit_pct();'
+  - platform: template
+    name: "Motor limit"          # 100 % = not limited by the battery current limit
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 5s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().motor_cap_pct();'
+  - platform: template
+    name: "Highest car lights current"   # each car's own estimate after its 5 V cap
+    unit_of_measurement: mA
+    accuracy_decimals: 0
+    update_interval: 10s
+    entity_category: diagnostic
+    filters:
+      - or:                        # Home Assistant every minute, or at once on a 20 mA change
+          - throttle: 60s
+          - delta: 20
+    lambda: 'return train::Brain::get().highest_car_lights_ma();'
+  - platform: template
+    name: "Cars online"
+    accuracy_decimals: 0
+    update_interval: 2s
+    lambda: 'return train::Brain::get().cars_online();'
+  - platform: template
+    name: "Cars paired"
+    accuracy_decimals: 0
+    update_interval: 10s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().cars_paired();'
+  - platform: template
+    name: "Lowest car-line voltage"     # reads about 0.4 V low (measured after each car's reverse diode)
+    unit_of_measurement: V
+    accuracy_decimals: 2
+    device_class: voltage
+    update_interval: 5s
+    filters:
+      - or:                        # Home Assistant every 30 s, or at once on a 0.3 V change
+          - throttle: 30s
+          - delta: 0.3
+    lambda: 'return train::Brain::get().lowest_carline_v();'
+  - platform: template
+    name: "Time between tags"    # the leading reader's (front going forward, last car in reverse)
+    unit_of_measurement: s
+    accuracy_decimals: 2
+    update_interval: 2s
+    lambda: 'return train::Brain::get().lead_interval_s();'
+  - platform: template
+    name: "Lap time"          # the last whole lap, charging point to charging point
+    unit_of_measurement: s
+    accuracy_decimals: 2
+    update_interval: 2s
+    lambda: 'return train::Brain::get().lap_s();'
+  - platform: template
+    name: "Odometer"          # everything this train has driven, by the cards; kept in the board's flash
+    unit_of_measurement: mi
+    device_class: distance
+    state_class: total_increasing
+    icon: mdi:counter
+    accuracy_decimals: 2
+    update_interval: 5s
+    lambda: 'return train::Brain::get().odometer_miles();'
+    filters:
+      - delta: 0.005
+  - platform: template
+    name: "Driving hours"     # all the time the motor was on; kept in the board's flash, like the odometer
+    unit_of_measurement: h
+    device_class: duration
+    state_class: total_increasing
+    icon: mdi:timer-outline
+    accuracy_decimals: 1
+    update_interval: 5s
+    lambda: 'return train::Brain::get().driving_hours();'
+    filters:
+      - delta: 0.05
+  - platform: template
+    name: "Train speed"       # real speed over the ground, measured between the last two cards
+    unit_of_measurement: ft/s
+    device_class: speed
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: 'return train::Brain::get().speed_fps();'
+    filters:
+      - delta: 0.01
+  - platform: template
+    name: "Target speed"      # the real speed the present setting stands for; the cruise control holds it
+    unit_of_measurement: ft/s
+    device_class: speed
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: 'return train::Brain::get().target_fps();'
+  - platform: template
+    name: "Speed by the motor"   # between the cards: worked out from the motor's volts and amps, put right by the cards
+    unit_of_measurement: ft/s
+    device_class: speed
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 1s
+    lambda: 'return train::Brain::get().motor_fps();'
+    filters:
+      - delta: 0.02
+  - platform: template
+    name: "Motor speed scale"    # 1.02 = the motor says 2 % too little; the cards put it right
+    accuracy_decimals: 3
+    update_interval: 5s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().motor_scale();'
+    filters:
+      - delta: 0.002
+  - platform: template
+    name: "Motor heat"           # counted from the amps, not measured: 0 = cold (speed_hold.h)
+    unit_of_measurement: "W"
+    state_class: measurement
+    accuracy_decimals: 2
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().motor_heat();'
+    filters:
+      - delta: 0.02
+  - platform: template
+    name: "Cruise control correction"   # points of the speed setting added (+) or taken away (-) now
+    unit_of_measurement: "%"
+    state_class: measurement
+    accuracy_decimals: 1
+    update_interval: 1s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().cruise_trim();'
+  - platform: template
+    name: "Time between cards compared to normal"   # 100 = as usual; more than 10 % and half a foot over on both reader cars = derailed
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 1s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().pace_pct();'
+    filters:
+      - delta: 0.5
+  - platform: template
+    name: "HA heartbeats"
+    accuracy_decimals: 0
+    update_interval: 60s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().heartbeats();'
+  - platform: template
+    name: "Tag reports received"
+    accuracy_decimals: 0
+    update_interval: 10s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().tags_rx();'
+  - platform: template
+    name: "Tag reports repeated"
+    accuracy_decimals: 0
+    update_interval: 10s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().dup_rx();'
+  - platform: template
+    name: "Tag reports lost"
+    accuracy_decimals: 0
+    update_interval: 10s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().tags_dropped();'
+  - platform: template
+    name: "Radio send failures"
+    accuracy_decimals: 0
+    update_interval: 10s
+    entity_category: diagnostic
+    lambda: 'return train::Brain::get().send_fails();'
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 30s
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s

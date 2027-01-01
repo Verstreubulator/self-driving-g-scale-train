@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: the standard car firmware. Wi-Fi is OFF and is turned on only for an update.
+# Each car has its own small file, train<N>-<car name>.yaml, that includes this one.
+# To update a car: set "Car to update" on the Main board to its place (1 = front), press "Car Wi-Fi on for update", then
+# install that car's file over Wi-Fi within 10 minutes.
+# ============================================
+substitutions:
+  name: garden-train-car-wifi
+  friendly_name: Garden Train Car
+  addressable_leds: "60"        # number of LEDs on the addressable output, if you use it
+  lights_budget_ma: "450"       # the 5 V supply's 0.6 A minus about 0.15 A for the electronics
+  strip_full_ma: "390"          # measured: 20 warm white COB LEDs take about 380 mA at 100 %
+  lamps_fitted: "0xFFFF"        # bit n = lamp output n has a lamp; only these count against the budget. Set per car
+
+packages:
+  chip: !include garden-train/car-chip-c6.yaml      # XIAO ESP32-C6
+  car: !include garden-train/car-common.yaml
+  monitor: !include garden-train/car-wifi-monitor.yaml
+
+espnow:
+  channel: !remove              # with Wi-Fi the train radio follows the Wi-Fi channel; ESPHome refuses a fixed one

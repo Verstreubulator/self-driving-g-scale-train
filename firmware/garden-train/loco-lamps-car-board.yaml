@@ -1,0 +1,27 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Locomotive lamps on a Car board instead of the hand-wired lamp board. Used with loco-common.yaml.
+# Lamp output 0 = headlight, 1 = cab light: LED + to the +5V row of J2, LED - to the output (220 ohm is on the board, about 8 mA).
+# The air sensor (BME280) goes on J1: SDA 8, SCL 9, GND 10, 3V3 11. Power: J1 pins 1 (CAR) and 2 (GND), like in every car.
+# STATUS, 1 Jan 2027: it compiles. It has not run in a locomotive yet.
+# ============================================
+
+esphome:
+  on_boot:
+    - priority: -190           # before loco_logic.h sets the lamps (-200)
+      then:
+        - lambda: |-
+            // Lamp chip (PCA9685) to open-drain, as on every car: "off" lets go of the lamp instead of holding it at 3.3 V.
+            uint8_t mode2 = 0;
+            if (!id(lamps_chip).read_byte(0x01, &mode2) || !id(lamps_chip).write_byte(0x01, mode2 & ~0x04))
+              ESP_LOGW("loco", "Lamp chip: open-drain not set, lamps may glow faintly when off");
+
+pca9685:
+  - id: lamps_chip
+    address: 0x40
+    frequency: 1000Hz
+
+output:                        # LOW = lamp on, so inverted
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 0, inverted: true, id: headlight_out }
+  - { platform: pca9685, pca9685_id: lamps_chip, channel: 1, inverted: true, id: cab_light_out }

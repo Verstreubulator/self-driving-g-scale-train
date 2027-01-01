@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "garden_train")(type "KiCad")(uri "${KIPRJMOD}/garden_train.kicad_sym")(options "")(descr "Garden train project symbols"))
+)

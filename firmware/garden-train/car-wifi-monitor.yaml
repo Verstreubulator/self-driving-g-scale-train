@@ -1,0 +1,99 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Car board Wi-Fi, only on request. With 30 or 40 cars one day, they would crowd the house Wi-Fi.
+# A car starts with Wi-Fi OFF and uses only the direct radio (ESP-NOW). The Main board's "Car Wi-Fi on for update" button
+# turns it on for one car: then it has a web page, logs and updates like any ESPHome device. An update restarts the car;
+# without one it restarts after 10 minutes (car_logic.h). Either way it comes back with Wi-Fi off.
+# Safe mode (after several failed starts) also turns Wi-Fi on, so a bad update can be fixed without a cable.
+# ============================================
+
+esphome:
+  friendly_name: ${friendly_name}
+
+wifi:
+  enable_on_boot: false          # on only in update mode (car_logic.h start_update_mode_) or safe mode
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE          # no naps, or messages from the train are missed
+  reboot_timeout: 0s             # a car must keep running without Wi-Fi
+  post_connect_roaming: false    # no channel scans after connecting
+  # no ap: block, so it never opens its own hotspot
+
+api:
+  encryption:
+  reboot_timeout: 0s             # keep running without Home Assistant
+
+ota:
+  - platform: esphome
+
+safe_mode:
+  storage: rtc                 # counts failed starts in RTC memory, not in flash: switching the train off is not a failed start (in flash, ten
+                               # short power-ups in a row meant 5 min with the lamps on and no train radio, 31 Dec 2026)
+  on_safe_mode:
+    - wifi.enable:               # boot loop after a bad update: Wi-Fi on, so the next update needs no USB
+
+web_server:
+  version: 3
+  local: true
+
+binary_sensor:
+  - platform: template
+    name: "Brain answering"
+    lambda: 'return train::Car::get().brain_ok();'
+  - platform: template
+    name: "Update mode"            # on while the brain's update window is open (only seen while Wi-Fi is on)
+    lambda: 'return train::Car::get().update_mode();'
+  - platform: template
+    name: "Paired"
+    lambda: 'return train::Car::get().paired();'
+
+text_sensor:
+  - platform: template
+    name: "Place in train"
+    update_interval: 5s
+    lambda: |-
+      auto &c = train::Car::get();
+      if (!c.paired()) return std::string("not paired");
+      if (c.count() == 0) return std::string("paired, waiting for the brain");
+      return "train " + to_string(c.train()) + ", car " + to_string(c.index() + 1) + " of " + to_string(c.count());
+  - platform: template
+    name: "Last tag"
+    update_interval: 1s
+    lambda: |-
+      uint32_t t = train::Car::get().last_tag();
+      return t == 0 ? std::string("none yet") : to_string(t);
+
+sensor:
+  - platform: copy
+    source_id: carline_v
+    name: "Car line voltage"
+    unit_of_measurement: V
+    accuracy_decimals: 1
+  - platform: template
+    name: "Tags read"
+    update_interval: 2s
+    accuracy_decimals: 0
+    lambda: 'return train::Car::get().tags_read();'
+  - platform: template
+    name: "Tag reports lost"
+    update_interval: 5s
+    accuracy_decimals: 0
+    lambda: 'return train::Car::get().tags_dropped();'
+  - platform: template
+    name: "Radio send failures"
+    update_interval: 5s
+    accuracy_decimals: 0
+    lambda: 'return train::Car::get().send_fails();'
+  - platform: template
+    name: "Lights current (estimate)"
+    update_interval: 5s
+    unit_of_measurement: mA
+    accuracy_decimals: 0
+    lambda: 'return train::Car::get().lights_ma();'
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 10s
+  - platform: uptime
+    name: "Uptime"                 # back to zero = the car restarted
+    update_interval: 10s

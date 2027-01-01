@@ -1,0 +1,1503 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The Trains page for Home Assistant: raw configuration editor of an empty dashboard with the address dashboard-trains.
+# Needs Home Assistant 2026.10 or newer and the Marketplace (HACS) cards Mushroom and ApexCharts. The twelve card numbers and their places are those of my oval: change them to yours.
+title: Trains
+views:
+- title: Train 25
+  path: train-25
+  icon: mdi:train
+  type: sections
+  max_columns: 4
+  sections:
+  - type: grid
+    column_span: 4
+    cards:
+    - type: markdown
+      content: '🔴 **Locked:** {{ states(''sensor.train25_status'') | replace(''STOP: '', '''') }}. Fix the cause, then press Resume. Resume only unlocks the train; press Run to drive again.'
+      grid_options:
+        columns: full
+      visibility:
+      - condition: state
+        entity: binary_sensor.train25_safety_stop
+        state: 'on'
+    - type: markdown
+      content: '🔴 **Not connected:** {% set ns = namespace(x=[''locomotive''] if is_state(''binary_sensor.train25_loco_connected'', ''off'') else []) %}{% for c in [''tender'', ''battery car'', ''box car'', ''caboose''] if c ~ '': NOT CONNECTED'' in states(''sensor.train25_cars_connected'') %}{% set ns.x = ns.x + [c] %}{% endfor %}{{ ns.x | join('', '') }}. Check the connectors between it and the battery car, where the power comes from. Everything beyond a loose connector loses its power too.'
+      grid_options:
+        columns: full
+      visibility:
+      - condition: template
+        value_template: '{{ ''NOT CONNECTED'' in states(''sensor.train25_cars_connected'') or is_state(''binary_sensor.train25_loco_connected'', ''off'') }}'
+    - type: markdown
+      content: ⏳ **Checking that the charging cable is out.** The train starts by itself in up to 25 seconds. Press Stop to cancel.
+      grid_options:
+        columns: full
+      visibility:
+      - condition: state
+        entity: input_boolean.train25_start_pending
+        state: 'on'
+    - type: custom:mushroom-template-card
+      primary: '{% set s = states(''sensor.train25_status'') %}{% set off = s in [''unavailable'', ''unknown''] %}{% set safe = is_state(''binary_sensor.train25_safety_stop'', ''on'') %}{% set run = is_state(''switch.train25_run'', ''on'') %}{% set chg = is_state(''binary_sensor.train25_on_charger'', ''on'') %}{% set n = states(''sensor.train25_cars_online'') | int(0) %}{% set p = states(''sensor.train25_cars_paired'') | int(0) %}{% set wait = is_state(''input_boolean.train25_start_pending'', ''on'') %}{% if off %}Train 25 Is Off{% elif s.startswith(''STOP: EMERGENCY'') %}Emergency Stop{% elif safe %}Safety Stop{% elif wait %}Checking the Cable{% elif is_state(''switch.train25_demo'', ''on'') %}Demo Running{% elif is_state(''switch.train25_stop_at_charging_point'', ''on'') %}Going to the Charging Point{% elif is_state(''switch.train25_stop_at_maintenance_point'', ''on'') %}Going to the Maintenance Point{% elif run %}Running {{ states(''select.train25_direction'') }}{% elif chg %}Charging{% elif n < p %}Car Missing{% else %}Ready{% endif %}'
+      secondary: '{% set s = states(''sensor.train25_status'') %}{% set off = s in [''unavailable'', ''unknown''] %}{% set safe = is_state(''binary_sensor.train25_safety_stop'', ''on'') %}{% set run = is_state(''switch.train25_run'', ''on'') %}{% set chg = is_state(''binary_sensor.train25_on_charger'', ''on'') %}{% set n = states(''sensor.train25_cars_online'') | int(0) %}{% set p = states(''sensor.train25_cars_paired'') | int(0) %}{% set bl = states(''sensor.train25_battery_level'') %}{% set bv = states(''sensor.train25_pack_voltage'') | float(0) | round(1) %}{% set bf = states(''sensor.train25_time_to_full'') %}{% set fl = is_state(''switch.train_charger'', ''on'') or is_state(''input_boolean.train25_keep_ready'', ''on'') %}{% if off %}Switched off, or out of Wi-Fi reach{% elif safe %}{{ s | replace(''STOP: '', '''') | replace(''EMERGENCY STOP'', ''Emergency Stop'') }}{% else %}{% if ''restarted'' in s %}Just switched on or restarted{% elif ''Run is off'' in s %}Stopped{% else %}{{ s[:1] | upper }}{{ s[1:] }}{% endif %} · battery {% if bl | is_number %}{{ bl }}% ({{ bv }} V){% else %}{{ bv }} V{% endif %}{% if bf | is_number %}, {% set m = ((bf | int(0) + 2) // 5) * 5 %}{% if m < 10 %}full in a few minutes{% else %}full in about {% if m >= 60 %}{{ m // 60 }} h{% endif %}{% if m >= 60 and m % 60 %} {% endif %}{% if m % 60 %}{{ m % 60 }} min{% endif %}{% endif %}{% endif %} · {{ n }} of {{ p }} cars connected{% endif %}'
+      icon: mdi:train
+      icon_color: '{% set s = states(''sensor.train25_status'') %}{% set off = s in [''unavailable'', ''unknown''] %}{% set safe = is_state(''binary_sensor.train25_safety_stop'', ''on'') %}{% set run = is_state(''switch.train25_run'', ''on'') %}{% set chg = is_state(''binary_sensor.train25_on_charger'', ''on'') %}{% set n = states(''sensor.train25_cars_online'') | int(0) %}{% set p = states(''sensor.train25_cars_paired'') | int(0) %}{% if off %}grey{% elif safe %}red{% elif run %}blue{% elif n < p %}amber{% else %}green{% endif %}'
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_status
+      grid_options:
+        columns: full
+  - type: grid
+    column_span: 1
+    cards:
+    - type: heading
+      heading: Controls
+      heading_style: title
+      icon: mdi:gamepad-variant
+    - type: tile
+      entity: button.train25_resume
+      name: Resume
+      icon: mdi:lock-open-variant
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.train25_resume
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.train25_resume
+      grid_options:
+        columns: 12
+        rows: 2
+      color: amber
+      visibility:
+      - condition: state
+        entity: binary_sensor.train25_safety_stop
+        state: 'on'
+    - type: tile
+      entity: switch.train25_run
+      name: Run
+      icon: mdi:play
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_run
+      icon_tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_run
+      grid_options:
+        columns: 6
+        rows: 2
+      color: blue
+    - type: tile
+      entity: switch.train25_demo
+      name: Demo
+      icon: mdi:repeat
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_demo
+      icon_tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_demo
+      grid_options:
+        columns: 6
+        rows: 2
+      color: blue
+    - type: tile
+      entity: switch.train25_stop_at_charging_point
+      name: Stop at Charging Point
+      icon: mdi:ev-station
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_stop_at_charging_point
+      icon_tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_stop_at_charging_point
+      grid_options:
+        columns: 6
+        rows: 2
+      color: blue
+    - type: tile
+      entity: switch.train25_stop_at_maintenance_point
+      name: Stop at Maintenance
+      icon: mdi:wrench
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_stop_at_maintenance_point
+      icon_tap_action:
+        action: perform-action
+        perform_action: switch.turn_on
+        target:
+          entity_id: switch.train25_stop_at_maintenance_point
+      grid_options:
+        columns: 6
+        rows: 2
+      color: blue
+    - type: tile
+      entity: script.train25_stop
+      name: Stop
+      icon: mdi:stop
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: script.turn_on
+        target:
+          entity_id: script.train25_stop
+      icon_tap_action:
+        action: perform-action
+        perform_action: script.turn_on
+        target:
+          entity_id: script.train25_stop
+      grid_options:
+        columns: 12
+        rows: 2
+    - type: tile
+      entity: button.train25_emergency_stop
+      name: Emergency Stop
+      icon: mdi:alert-octagon
+      vertical: true
+      hide_state: true
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.train25_emergency_stop
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        target:
+          entity_id: button.train25_emergency_stop
+      grid_options:
+        columns: 12
+        rows: 2
+      color: red
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 1
+    cards:
+    - type: heading
+      heading: Settings
+      heading_style: title
+      icon: mdi:tune
+    - type: tile
+      entity: number.train25_track_speed
+      name: Track Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer
+      features:
+      - type: numeric-input
+        style: slider
+      visibility:
+      - condition: state
+        entity: switch.train25_cruise_control
+        state: 'on'
+    - type: tile
+      entity: number.train25_throttle
+      name: Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer
+      features:
+      - type: numeric-input
+        style: slider
+      visibility:
+      - condition: state
+        entity: switch.train25_cruise_control
+        state_not: 'on'
+    - type: custom:mushroom-template-card
+      icon: mdi:flash
+      icon_color: grey
+      multiline_secondary: true
+      primary: '{% set d = states(''sensor.train25_motor_duty'') | float(0) %}{% set k = states(''sensor.train25_cruise_control_correction'') | float(0) if is_state(''switch.train25_cruise_control'', ''on'') else 0 %}{% set b = d * 15.84 / 100 %}{% set x = k * 15.84 / 100 %}Motor: {% if d > 0 %}{{ ''%.2f'' | format(b + x) }} V · about {{ (states(''sensor.train25_motor_power'') | float(0) / [b + x, 1] | max) | round(1) }} A{% else %}Off{% endif %}'
+      secondary: '{% set d = states(''sensor.train25_motor_duty'') | float(0) %}{% set k = states(''sensor.train25_cruise_control_correction'') | float(0) if is_state(''switch.train25_cruise_control'', ''on'') else 0 %}{% set b = d * 15.84 / 100 %}{% set x = k * 15.84 / 100 %}{% if d <= 0 %}No voltage at the motor{% elif is_state(''switch.train25_cruise_control'', ''on'') %}Speed {{ ''%.2f'' | format(b) }} V, cruise control {{ ''%+.2f'' | format(x) }} V{% else %}Steady, cruise control is off{% endif %}{% if d > 0 %} · {{ ''%.2f'' | format(states(''sensor.train25_motor_current'') | float(0)) }} A from the battery{% endif %}'
+      tap_action:
+        action: more-info
+        entity: sensor.train25_cruise_control_correction
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: switch.train25_cruise_control
+      name: Cruise Control
+      grid_options:
+        columns: 12
+      icon: mdi:car-cruise-control
+      features:
+      - type: toggle
+    - type: tile
+      entity: select.train25_direction
+      name: Direction
+      grid_options:
+        columns: 12
+      icon: mdi:swap-horizontal
+      features:
+      - type: select-options
+    - type: tile
+      entity: input_select.train25_lights
+      name: Lights
+      grid_options:
+        columns: 12
+      icon: mdi:lightbulb-auto
+      features:
+      - type: select-options
+    - type: tile
+      entity: input_boolean.train25_keep_ready
+      name: Keep Ready
+      grid_options:
+        columns: 12
+      icon: mdi:battery-sync
+      features:
+      - type: toggle
+    - type: shortcut
+      label: More Settings
+      icon: mdi:cog
+      description: Demo, speed limits, automatic stops, light levels
+      vertical: true
+      tap_action:
+        action: navigate
+        navigation_path: /dashboard-trains/settings
+      grid_options:
+        columns: 12
+        rows: 2
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 2
+    cards:
+    - type: heading
+      heading: Information
+      heading_style: title
+      icon: mdi:information
+    - type: tile
+      entity: sensor.train25_charge_status
+      name: Charging
+      grid_options:
+        columns: 12
+      icon: mdi:battery-charging
+    - type: custom:mushroom-template-card
+      primary: '{% set bl = states(''sensor.train25_battery_level'') %}{% set bv = states(''sensor.train25_pack_voltage'') | float(0) | round(1) %}{% set bf = states(''sensor.train25_time_to_full'') %}{% set fl = is_state(''switch.train_charger'', ''on'') or is_state(''input_boolean.train25_keep_ready'', ''on'') %}Battery: {% if bl | is_number %}{{ bl }}%{% else %}{{ bv }} V{% endif %}'
+      secondary: '{% set bl = states(''sensor.train25_battery_level'') %}{% set bv = states(''sensor.train25_pack_voltage'') | float(0) | round(1) %}{% set bf = states(''sensor.train25_time_to_full'') %}{% set fl = is_state(''switch.train_charger'', ''on'') or is_state(''input_boolean.train25_keep_ready'', ''on'') %}{% if bf | is_number %}{% set m = ((bf | int(0) + 2) // 5) * 5 %}{% if m < 10 %}Full in a few minutes{% else %}Full in about {% if m >= 60 %}{{ m // 60 }} h{% endif %}{% if m >= 60 and m % 60 %} {% endif %}{% if m % 60 %}{{ m % 60 }} min{% endif %}{% endif %}{% if m >= 10 %}, around {{ (now() + timedelta(minutes=bf | int(0))).strftime(''%-I:%M %p'') }}{% endif %}{% elif bl | int(0) >= 93 and fl %}Topped up{% else %}Not charging{% endif %}'
+      icon: '{{ state_attr(''sensor.train25_battery_level'', ''icon'') or ''mdi:battery'' }}'
+      icon_color: '{% set bl = states(''sensor.train25_battery_level'') %}{% set bv = states(''sensor.train25_pack_voltage'') | float(0) | round(1) %}{% set bf = states(''sensor.train25_time_to_full'') %}{% set fl = is_state(''switch.train_charger'', ''on'') or is_state(''input_boolean.train25_keep_ready'', ''on'') %}{% set l = bl | int(100) %}{% if l <= 10 %}red{% elif l <= 25 %}amber{% else %}green{% endif %}'
+      tap_action:
+        action: more-info
+        entity: sensor.train25_battery_level
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.train25_pack_voltage
+      name: Battery Voltage
+      grid_options:
+        columns: 6
+      icon: mdi:sine-wave
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.train25_pack_temperature
+      name: Battery Temp
+      grid_options:
+        columns: 6
+      icon: mdi:thermometer
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Track Position
+      secondary: '{% set c = states(''sensor.train25_front_reader_tag'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %} · {% if states(''sensor.train25_lap_time'') | is_number %}Last lap {{ states(''sensor.train25_lap_time'') | float(0) | round(1) }} s{% else %}No whole lap yet{% endif %}'
+      icon: mdi:map-marker-path
+      icon_color: grey
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_front_reader_tag
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.train25_train_speed
+      name: Real Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer-medium
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.train25_odometer
+      name: Odometer
+      grid_options:
+        columns: 6
+      icon: mdi:counter
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.train25_driving_hours
+      name: Driving Hours
+      grid_options:
+        columns: 6
+      icon: mdi:timer-outline
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Locomotive
+      secondary: '{% if is_state(''binary_sensor.train25_loco_connected'', ''on'') %}Connected{% if states(''sensor.train25_loco_inside_temperature'') | is_number %} · inside {{ states(''sensor.train25_loco_inside_temperature'') | float(0) | round(1) }} °F{% endif %}{% if states(''sensor.train25_loco_inside_humidity'') | is_number %} · humidity {{ states(''sensor.train25_loco_inside_humidity'') | float(0) | round(0) | int }}%{% endif %}{% else %}Not connected{% endif %}'
+      icon: mdi:train
+      icon_color: '{% if is_state(''binary_sensor.train25_loco_connected'', ''on'') %}green{% else %}red{% endif %}'
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_loco_inside_temperature
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Tender
+      secondary: '{% if ''tender: connected'' in states(''sensor.train25_cars_connected'') %}Connected · {% if states(''sensor.train25_tender_voltage'') | is_number %}{{ states(''sensor.train25_tender_voltage'') | float(0) | round(1) }} V{% else %}no train power{% endif %} · lights {{ states(''sensor.train25_tender_lights_current'') | float(0) | round(0) | int }} mA{% else %}Not connected{% endif %}'
+      icon: mdi:train-car-gondola
+      icon_color: '{% if ''tender: connected'' in states(''sensor.train25_cars_connected'') %}green{% else %}red{% endif %}'
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_tender_voltage
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Battery Car
+      secondary: '{% if ''battery car: connected'' in states(''sensor.train25_cars_connected'') %}Connected · {% if states(''sensor.train25_battery_car_voltage'') | is_number %}{{ states(''sensor.train25_battery_car_voltage'') | float(0) | round(1) }} V{% else %}no train power{% endif %} · lights {{ states(''sensor.train25_battery_car_lights_current'') | float(0) | round(0) | int }} mA{% else %}Not connected{% endif %}'
+      icon: mdi:train-car-box-full
+      icon_color: '{% if ''battery car: connected'' in states(''sensor.train25_cars_connected'') %}green{% else %}red{% endif %}'
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_battery_car_voltage
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Box Car
+      secondary: '{% if ''box car: connected'' in states(''sensor.train25_cars_connected'') %}Connected · {% if states(''sensor.train25_box_car_voltage'') | is_number %}{{ states(''sensor.train25_box_car_voltage'') | float(0) | round(1) }} V{% else %}no train power{% endif %} · lights {{ states(''sensor.train25_box_car_lights_current'') | float(0) | round(0) | int }} mA{% else %}Not connected{% endif %}'
+      icon: mdi:train-car-box
+      icon_color: '{% if ''box car: connected'' in states(''sensor.train25_cars_connected'') %}green{% else %}red{% endif %}'
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_box_car_voltage
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Gramps Tank Car
+      secondary: No electronics, passes the power through
+      icon: mdi:train-car-tank
+      icon_color: grey
+      multiline_secondary: true
+      tap_action:
+        action: none
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Caboose
+      secondary: '{% if ''caboose: connected'' in states(''sensor.train25_cars_connected'') %}Connected · {% if states(''sensor.train25_caboose_voltage'') | is_number %}{{ states(''sensor.train25_caboose_voltage'') | float(0) | round(1) }} V{% else %}no train power{% endif %} · lights {{ states(''sensor.train25_caboose_lights_current'') | float(0) | round(0) | int }} mA{% else %}Not connected{% endif %}'
+      icon: mdi:train-car-caboose
+      icon_color: '{% if ''caboose: connected'' in states(''sensor.train25_cars_connected'') %}green{% else %}red{% endif %}'
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: sensor.train25_caboose_voltage
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: shortcut
+      label: Maintenance
+      icon: mdi:wrench
+      description: Charger, track cards, light test, car updates, pairing
+      vertical: true
+      tap_action:
+        action: navigate
+        navigation_path: /dashboard-trains/maintenance
+      grid_options:
+        columns: 12
+        rows: 2
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: History
+      heading_style: title
+      icon: mdi:chart-line
+    - type: custom:apexcharts-card
+      graph_span: 7d
+      grid_options:
+        columns: 24
+      header:
+        show: true
+        title: Battery Voltage — Last 7 Days
+        show_states: true
+        colorize_states: true
+      apex_config:
+        chart:
+          height: 240
+        yaxis:
+          title:
+            text: Voltage (V)
+          decimalsInFloat: 1
+        xaxis:
+          type: datetime
+          labels:
+            datetimeUTC: false
+        tooltip:
+          x:
+            format: MMM dd, HH:mm
+        legend:
+          show: false
+      series:
+      - entity: sensor.train25_pack_voltage
+        name: Voltage
+        color: '#1E88E5'
+        stroke_width: 2
+        curve: smooth
+        float_precision: 1
+        group_by:
+          func: avg
+          duration: 15min
+          fill: 'null'
+    - type: custom:apexcharts-card
+      graph_span: 24h
+      grid_options:
+        columns: 24
+      header:
+        show: true
+        title: Battery Power — Last 24 Hours
+        show_states: true
+        colorize_states: true
+      apex_config:
+        chart:
+          height: 240
+        yaxis:
+          title:
+            text: Power (W)
+          decimalsInFloat: 1
+        xaxis:
+          type: datetime
+          labels:
+            datetimeUTC: false
+        tooltip:
+          x:
+            format: MMM dd, HH:mm
+        legend:
+          show: false
+      series:
+      - entity: sensor.train25_pack_power
+        name: Power
+        color: '#1E88E5'
+        stroke_width: 2
+        curve: smooth
+        float_precision: 1
+        group_by:
+          func: avg
+          duration: 2min
+          fill: 'null'
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: How It Works
+      heading_style: title
+      icon: mdi:information-outline
+    - type: markdown
+      content: |-
+        **To drive:** set the speed, direction and lights under Settings, then press Run. You can change the speed while the train runs. The train always starts and stops slowly. The speed is remembered; the direction starts as Forward each time the train is switched on.
+
+        **Track Position** is the last card the front reader has read. There are 12 cards, three in each part of the track: Start, Middle and End. In driving order: South Turn, East Straight, North Turn, West Straight. The Maintenance Point is the start of the south turn, the Charging Point the start of the north turn.
+
+        **Cruise Control** holds a real speed all the way around the track: set feet per second under **Track Speed**, and the voltage goes wherever it has to, uphill, downhill and in the turns. The motor itself is the speedometer, eight times a second, and the track cards correct it. If the motor suddenly has to pull much harder than usual, the train stops, because something has probably derailed. It works going forward only. Track Speed 0 means the speed that the normal Speed setting stands for. A Track Speed below the Lowest Speed is raised to it. With Cruise Control off, **Speed** gives the motor one steady voltage. If you switch it off while the train drives, the train keeps the speed it has. Speed 0 always stops the train.
+
+        **Odometer** counts every mile the train has driven, by the track cards, and **Driving Hours** all the time its motor was on. Both are kept in the train itself. Bachmann asks for light lubrication after every 24 hours of driving.
+
+        **Reverse:** use it only with care and with someone next to the track, because backing up can derail the train. It never goes faster than 30% in reverse. A partly derailed train can roll on for a long way, so look at the wheels after every reverse run.
+
+        **Run** starts the train at your settings. If the charging cable may still be in, Home Assistant checks that first, which takes up to 25 seconds; with the cable in, the train stays where it is and a notification says so.
+
+        **Demo** drives {{ states('number.train25_demo_first_laps') | int(0) }} laps at {{ states('number.train25_demo_first_speed') | int(0) }}% and {{ states('number.train25_demo_second_laps') | int(0) }} laps at {{ states('number.train25_demo_second_speed') | int(0) }}%, then stops at the charging point. It uses its own speeds and your lights setting, and it needs Forward. It locks the train if a lap takes much too long or two cards in a row are missed, because then something has probably derailed.
+
+        **Stop** slows the train down gently and stops it where it is. It also ends a demo, and cancels a start that is still waiting for the cable check.
+
+        **Stop at Charging Point** and **Stop at Maintenance** finish the lap, slow down before that place and stop there. From a standstill the train drives there first. The charging point is in the north turn. The maintenance point is in the south turn, for working on the train. Pressing the other button on the way changes the destination. In reverse the train only stops; set Direction to Forward and press it again. It may need one extra lap.
+
+        **Emergency Stop** cuts the motor power at once and locks the train. Use it only in an emergency: the sudden stop can derail or uncouple cars.
+
+        **Resume** shows only while the train is locked, after Emergency Stop or after the train stopped itself (for example a low battery, a jammed motor or a missing car; the reason shows at the top). It only unlocks the train. Press Run to drive again.
+
+        **Lights:** Auto switches them on while the train moves in the dark, below {{ states('input_number.train25_lights_on_below') | int(0) }} lx at the train, and off above {{ states('input_number.train25_lights_off_above') | int(0) }} lx. On keeps them on whenever the train moves. With Auto and On they go off after the train has stood still for 2 minutes. Off switches them off and leaves them alone.
+
+        **Charging:** Keep Ready charges the battery whenever the cable is in and the battery needs it. It starts only from 43 °F, after the battery has been that warm for 30 minutes, and stops below 41 °F. Leave the train switched on while it charges.
+
+        **Battery percent:** 100% is topped up by my charger, 0% is where the train stops by itself to protect the battery (19.8 V). It is worked out from the voltage and the current, with what this battery did over 12 days, and is right to about 5%. The time until it is full is usually right to about 10 minutes. The last 10% take about 40 minutes, because the charger slows down at the end.
+
+        **Locomotive and cars** are listed as they stand in the train, from the locomotive to the caboose. The locomotive shows the temperature and humidity inside its shell. Each car with electronics measures its own voltage; it reads a little below the battery. The power comes from the battery car and goes both ways from there. A voltage that is much lower than in the car next to it points to a poor connector between them. The lights current is worked out by the car from its light settings, not measured, so a dead lamp doesn't show.
+
+        **While the train is switched off,** only the charging status, the history and these texts show.
+      grid_options:
+        columns: full
+- title: Maintenance
+  path: maintenance
+  icon: mdi:wrench
+  type: sections
+  max_columns: 4
+  sections:
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Charger
+      heading_style: title
+      icon: mdi:ev-plug-type2
+    - type: tile
+      entity: switch.train_charger
+      name: Charger Plug
+      grid_options:
+        columns: 12
+      icon: mdi:power-socket-us
+      features:
+      - type: toggle
+    - type: tile
+      entity: sensor.train_charger_power
+      name: Charger Power
+      grid_options:
+        columns: 12
+      icon: mdi:flash
+    - type: tile
+      entity: sensor.train25_pack_current
+      name: Battery Current
+      grid_options:
+        columns: 12
+      icon: mdi:current-dc
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: tile
+      entity: sensor.train25_pack_power
+      name: Battery Power
+      grid_options:
+        columns: 12
+      icon: mdi:lightning-bolt
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+    - type: custom:mushroom-template-card
+      primary: Charger Cable
+      secondary: '{% if is_state(''binary_sensor.train25_on_charger'', ''on'') %}In the train, charger on{% elif is_state(''switch.train_charger'', ''on'') %}Not in the train{% elif is_state(''input_boolean.train25_cable_maybe_in'', ''on'') %}May still be in the train{% else %}Not in the train at the last check{% endif %}'
+      icon: mdi:power-plug
+      multiline_secondary: true
+      tap_action:
+        action: more-info
+        entity: binary_sensor.train25_on_charger
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: sensor.train25_status
+        state_not:
+        - unavailable
+        - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Track Cards
+      heading_style: title
+      icon: mdi:card-bulleted
+    - type: custom:mushroom-template-card
+      primary: Front Reader
+      icon: mdi:tag
+      multiline_secondary: true
+      secondary: '{% set c = states(''sensor.train25_front_reader_tag'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: sensor.train25_front_reader_tag
+      grid_options:
+        columns: 12
+    - type: custom:mushroom-template-card
+      primary: Rear Reader
+      icon: mdi:tag-outline
+      multiline_secondary: true
+      secondary: '{% set c = states(''sensor.train25_rear_reader_tag'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: sensor.train25_rear_reader_tag
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: sensor.train25_time_between_tags
+      name: Time Between Cards
+      grid_options:
+        columns: 12
+      icon: mdi:timer-outline
+    - type: tile
+      entity: text.train25_stop_at_tag
+      name: Stop at Card
+      grid_options:
+        columns: 12
+      icon: mdi:map-marker-remove
+    - type: tile
+      entity: button.train25_release_hold
+      name: Release Hold
+      icon: mdi:hand-back-right-off
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_release_hold
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_release_hold
+      hide_state: true
+      grid_options:
+        columns: 12
+      visibility:
+      - condition: state
+        entity: binary_sensor.train25_held_at_tag
+        state: 'on'
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Light Test
+      heading_style: title
+      icon: mdi:lightbulb-on
+    - type: tile
+      entity: switch.train25_all_lights
+      name: All Lights
+      grid_options:
+        columns: 12
+      icon: mdi:lightbulb-group
+      features:
+      - type: toggle
+    - type: tile
+      entity: light.train25_headlight
+      name: Headlight
+      grid_options:
+        columns: 12
+      icon: mdi:car-light-high
+      features:
+      - type: light-brightness
+    - type: tile
+      entity: light.train25_cab_light
+      name: Cab Light
+      grid_options:
+        columns: 12
+      icon: mdi:dome-light
+      features:
+      - type: light-brightness
+    - type: tile
+      entity: light.train25_car_lamps
+      name: Car Lamps
+      grid_options:
+        columns: 12
+      icon: mdi:lamp
+      features:
+      - type: light-brightness
+    - type: tile
+      entity: light.train25_light_strips
+      name: Light Strips
+      grid_options:
+        columns: 12
+      icon: mdi:led-strip-variant
+      features:
+      - type: light-brightness
+    - type: tile
+      entity: switch.train25_end_lights
+      name: End Lights
+      grid_options:
+        columns: 12
+      icon: mdi:car-light-dimmed
+      features:
+      - type: toggle
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Car Updates
+      heading_style: title
+      icon: mdi:update
+    - type: tile
+      entity: button.train25_loco_wi_fi_on_for_update
+      name: Locomotive Wi-Fi On
+      icon: mdi:wifi
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_loco_wi_fi_on_for_update
+        confirmation:
+          text: Turn on the locomotive's Wi-Fi for an update? It turns itself off again.
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_loco_wi_fi_on_for_update
+        confirmation:
+          text: Turn on the locomotive's Wi-Fi for an update? It turns itself off again.
+      hide_state: true
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: number.train25_car_to_update
+      name: Car to Update
+      grid_options:
+        columns: 12
+      icon: mdi:counter
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: button.train25_car_wi_fi_on_for_update
+      name: Car Wi-Fi On
+      icon: mdi:wifi
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_car_wi_fi_on_for_update
+        confirmation:
+          text: Turn on that car's Wi-Fi for an update? It turns itself off again.
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_car_wi_fi_on_for_update
+        confirmation:
+          text: Turn on that car's Wi-Fi for an update? It turns itself off again.
+      hide_state: true
+      grid_options:
+        columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Pairing
+      heading_style: title
+      icon: mdi:link-variant
+    - type: tile
+      entity: button.train25_pair_whole_train
+      name: Pair Whole Train
+      icon: mdi:train
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_whole_train
+        confirmation:
+          text: Pair the whole train?
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_whole_train
+        confirmation:
+          text: Pair the whole train?
+      hide_state: true
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: button.train25_pair_front_car
+      name: Pair Front Car
+      icon: mdi:page-first
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_front_car
+        confirmation:
+          text: Pair the front car?
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_front_car
+        confirmation:
+          text: Pair the front car?
+      hide_state: true
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: button.train25_pair_next_car
+      name: Pair Next Car
+      icon: mdi:link-plus
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_next_car
+        confirmation:
+          text: Pair the next car?
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_next_car
+        confirmation:
+          text: Pair the next car?
+      hide_state: true
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: button.train25_pair_last_car
+      name: Pair Last Car
+      icon: mdi:page-last
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_last_car
+        confirmation:
+          text: Pair the last car?
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_pair_last_car
+        confirmation:
+          text: Pair the last car?
+      hide_state: true
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: button.train25_forget_all_cars
+      name: Forget All Cars
+      icon: mdi:link-off
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_forget_all_cars
+        confirmation:
+          text: Forget all cars? The train has to be paired again before it can use them.
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_forget_all_cars
+        confirmation:
+          text: Forget all cars? The train has to be paired again before it can use them.
+      hide_state: true
+      grid_options:
+        columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Diagnostics
+      heading_style: title
+      icon: mdi:stethoscope
+    - type: entities
+      entities:
+      - entity: sensor.train25_status
+        name: Status
+      - entity: binary_sensor.train25_loco_connected
+        name: Locomotive Connected
+      - entity: sensor.train25_cars_online
+        name: Cars Online
+      - entity: sensor.train25_cars_paired
+        name: Cars Paired
+      - entity: sensor.train25_radio_send_failures
+        name: Radio Send Failures
+      - entity: sensor.train25_tag_reports_received
+        name: Card Reports Received
+      - entity: sensor.train25_tag_reports_lost
+        name: Card Reports Lost
+      - entity: sensor.train25_motor_current
+        name: Motor Current
+      - entity: sensor.train25_target_speed
+        name: Target Speed
+      - entity: sensor.train25_cruise_control_correction
+        name: Cruise Control Correction
+      - entity: binary_sensor.train25_motor_driver_fault
+        name: Motor Driver Fault
+      - entity: sensor.train25_brain_chip_temperature
+        name: Main Board Temperature
+      - entity: sensor.train25_wi_fi_signal
+        name: Wi-Fi Signal
+      - entity: sensor.train25_uptime
+        name: Uptime
+      grid_options:
+        columns: full
+    - type: tile
+      entity: button.train25_restart
+      name: Restart Main Board
+      icon: mdi:restart
+      tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_restart
+        confirmation:
+          text: Restart the main board? The train stops and its lights go out.
+      icon_tap_action:
+        action: perform-action
+        perform_action: button.press
+        data:
+          entity_id: button.train25_restart
+        confirmation:
+          text: Restart the main board? The train stops and its lights go out.
+      hide_state: true
+      grid_options:
+        columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: markdown
+      content: Train 25 is switched off. Its maintenance controls appear when it is on.
+      grid_options:
+        columns: full
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: How It Works
+      heading_style: title
+      icon: mdi:information-outline
+    - type: markdown
+      content: |-
+        **Charger:** Home Assistant switches the plug itself; Keep Ready on the Train 25 page is the normal control. Switching the plug on by hand also switches Keep Ready on, and off switches it off.
+
+        **Track Cards** shows the last card each reader has read, by its place and number. Enter a card number in Stop at Card to make the train stop there once; Release Hold then lets it go on.
+
+        **Light Test** switches single lights. Set Lights to Off on the Train 25 page first, or Home Assistant may switch them back.
+
+        **Car Updates:** the cars keep their Wi-Fi off. Enter the place of the car in the list known_cars (1 = battery car, 2 = tender, 3 = box car, 4 = caboose), then press Car Wi-Fi On. The car joins the Wi-Fi for its update and leaves it again by itself. This is refused while the train is moving. The locomotive has its own button.
+
+        **Pairing** tells the main board which cars belong to this train and in what order. It is only needed when the cars change.
+      grid_options:
+        columns: full
+  subview: true
+  back_path: /dashboard-trains/train-25
+- title: Settings
+  path: settings
+  icon: mdi:cog
+  type: sections
+  max_columns: 4
+  sections:
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Demo
+      heading_style: title
+      icon: mdi:repeat
+    - type: tile
+      entity: number.train25_demo_first_laps
+      name: First Laps
+      grid_options:
+        columns: 12
+      icon: mdi:numeric-1-circle
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_demo_first_speed
+      name: First Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer-slow
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_demo_second_laps
+      name: Second Laps
+      grid_options:
+        columns: 12
+      icon: mdi:numeric-2-circle
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_demo_second_speed
+      name: Second Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer
+      features:
+      - type: numeric-input
+        style: buttons
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Speed
+      heading_style: title
+      icon: mdi:speedometer
+    - type: tile
+      entity: number.train25_max_throttle
+      name: Highest Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_lowest_speed
+      name: Lowest Speed
+      grid_options:
+        columns: 12
+      icon: mdi:speedometer-slow
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_acceleration
+      name: Starting Rate
+      grid_options:
+        columns: 12
+      icon: mdi:trending-up
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_deceleration
+      name: Stopping Rate
+      grid_options:
+        columns: 12
+      icon: mdi:trending-down
+      features:
+      - type: numeric-input
+        style: buttons
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Cruise Control
+      heading_style: title
+      icon: mdi:car-cruise-control
+    - type: tile
+      entity: number.train25_slower_in_turns
+      name: Slower in Turns
+      grid_options:
+        columns: 12
+      icon: mdi:rotate-right
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: number.train25_slower_when_cold
+      name: Slower When Cold
+      grid_options:
+        columns: 12
+      icon: mdi:thermometer-low
+      features:
+      - type: numeric-input
+        style: buttons
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Light Levels
+      heading_style: title
+      icon: mdi:brightness-6
+    - type: tile
+      entity: number.train25_headlight_and_tail_lights_level
+      name: Headlight and Tail Lights
+      grid_options:
+        columns: 12
+      icon: mdi:car-light-high
+      features:
+      - type: numeric-input
+        style: slider
+    - type: tile
+      entity: number.train25_outside_lamps_level
+      name: Outside Lamps and Cab
+      grid_options:
+        columns: 12
+      icon: mdi:lamp
+      features:
+      - type: numeric-input
+        style: slider
+    - type: tile
+      entity: number.train25_inside_lights_level
+      name: Inside Lights
+      grid_options:
+        columns: 12
+      icon: mdi:led-strip-variant
+      features:
+      - type: numeric-input
+        style: slider
+    - type: tile
+      entity: input_number.train25_lights_on_below
+      name: Auto On Below
+      grid_options:
+        columns: 12
+      icon: mdi:weather-night
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: input_number.train25_lights_off_above
+      name: Auto Off Above
+      grid_options:
+        columns: 12
+      icon: mdi:white-balance-sunny
+      features:
+      - type: numeric-input
+        style: buttons
+    - type: tile
+      entity: switch.train25_dim_reader_cars
+      name: Dim Reader Cars
+      grid_options:
+        columns: 12
+      icon: mdi:brightness-6
+      features:
+      - type: toggle
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Charging Point
+      heading_style: title
+      icon: mdi:ev-station
+    - type: custom:mushroom-template-card
+      primary: Charging Point Card
+      icon: mdi:ev-station
+      multiline_secondary: true
+      secondary: '{% set c = states(''text.train25_charging_point_card'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: text.train25_charging_point_card
+      grid_options:
+        columns: 12
+    - type: custom:mushroom-template-card
+      primary: Slow-Down Card
+      icon: mdi:turtle
+      multiline_secondary: true
+      secondary: '{% set c = states(''text.train25_slow_down_card'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: text.train25_slow_down_card
+      grid_options:
+        columns: 12
+    - type: custom:mushroom-template-card
+      primary: Early Slow-Down Card
+      icon: mdi:rabbit
+      multiline_secondary: true
+      secondary: '{% set c = states(''text.train25_early_slow_down_card'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: text.train25_early_slow_down_card
+      grid_options:
+        columns: 12
+    - type: tile
+      entity: number.train25_crawl_speed
+      name: Crawl Speed
+      grid_options:
+        columns: 12
+      icon: mdi:snail
+      features:
+      - type: numeric-input
+        style: buttons
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Maintenance Point
+      heading_style: title
+      icon: mdi:wrench
+    - type: custom:mushroom-template-card
+      primary: Maintenance Point Card
+      icon: mdi:wrench
+      multiline_secondary: true
+      secondary: '{% set c = states(''text.train25_maintenance_point_card'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: text.train25_maintenance_point_card
+      grid_options:
+        columns: 12
+    - type: custom:mushroom-template-card
+      primary: Slow-Down Card
+      icon: mdi:turtle
+      multiline_secondary: true
+      secondary: '{% set c = states(''text.train25_maintenance_slow_down_card'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: text.train25_maintenance_slow_down_card
+      grid_options:
+        columns: 12
+    - type: custom:mushroom-template-card
+      primary: Early Slow-Down Card
+      icon: mdi:rabbit
+      multiline_secondary: true
+      secondary: '{% set c = states(''text.train25_maintenance_early_slow_down_card'').split('' '')[0] %}{% set w = {''5660035'': ''South Turn Start'', ''5610768'': ''South Turn Middle'', ''6728264'': ''South Turn End'', ''5586373'': ''East Straight Start'', ''5610738'': ''East Straight Middle'', ''6764784'': ''East Straight End'', ''5586368'': ''North Turn Start'', ''5610733'': ''North Turn Middle'', ''5660044'': ''North Turn End'', ''6743324'': ''West Straight Start'', ''5610773'': ''West Straight Middle'', ''6764777'': ''West Straight End''}.get(c) %}{% if c == states(''text.train25_charging_point_card'') %}Charging Point{{ '' ('' ~ w ~ '')'' if w }}{% elif c == states(''text.train25_maintenance_point_card'') %}Maintenance Point{{ '' ('' ~ w ~ '')'' if w }}{% elif w %}{{ w }}{% elif c | is_number %}Card {{ c }}{% else %}None{% endif %}{% if c | is_number and w %} · {{ c }}{% endif %}'
+      tap_action:
+        action: more-info
+        entity: text.train25_maintenance_early_slow_down_card
+      grid_options:
+        columns: 12
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: Automatic Stops
+      heading_style: title
+      icon: mdi:shield-check
+    - type: tile
+      entity: switch.train25_stop_if_the_train_derails
+      name: Train Derails
+      grid_options:
+        columns: 12
+      icon: mdi:train-variant
+      features:
+      - type: toggle
+    - type: tile
+      entity: switch.train25_stop_if_a_car_goes_silent
+      name: Car Goes Silent
+      grid_options:
+        columns: 12
+      icon: mdi:train-car
+      features:
+      - type: toggle
+    - type: tile
+      entity: switch.train25_stop_if_home_assistant_is_lost
+      name: Home Assistant Lost
+      grid_options:
+        columns: 12
+      icon: mdi:home-alert
+      features:
+      - type: toggle
+    - type: tile
+      entity: switch.train25_stop_if_the_front_reader_is_silent
+      name: Front Reader Silent
+      grid_options:
+        columns: 12
+      icon: mdi:tag-off
+      features:
+      - type: toggle
+    - type: tile
+      entity: number.train25_front_reader_timeout
+      name: Front Reader Timeout
+      grid_options:
+        columns: 12
+      icon: mdi:timer-outline
+      features:
+      - type: numeric-input
+        style: buttons
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state_not:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: markdown
+      content: Train 25 is switched off. Its settings appear when it is on.
+      grid_options:
+        columns: full
+    visibility:
+    - condition: state
+      entity: sensor.train25_status
+      state:
+      - unavailable
+      - unknown
+  - type: grid
+    column_span: 4
+    cards:
+    - type: heading
+      heading: How It Works
+      heading_style: title
+      icon: mdi:information-outline
+    - type: markdown
+      content: |-
+        **Demo:** the laps and speeds of the two parts. With 0 laps a part is left out. The demo doesn't change your Speed setting.
+
+        **Lowest Speed** is the slowest that Run and the demo drive: a lower Speed setting is raised to it. Starting, stopping, the crawl before a stopping place and reverse may go below it. 0 switches it off.
+
+        **Highest Speed** limits Run and the demo, whatever speed they ask for. 100% is 15.8 volts at the motor, however full the battery is, and about 2.5 feet per second on the level. That is as fast as the card readers can follow: at 100% each misses a card now and then, and the other reader catches it. Up to about 60% they missed none, and up to 80% about 1 in 1,000. **Starting Rate** and **Stopping Rate** are how quickly the speed changes, in percent per second: a stop from full speed takes {{ (states('number.train25_max_throttle') | float(0) / [states('number.train25_deceleration') | float(1), 1] | max) | round(0) | int }} seconds now. Lower is gentler. High rates can derail or uncouple cars.
+
+        **Cruise Control:** two things the motor can't notice by itself, so the train makes up for them. **Slower in Turns** is how much slower the train is in the tight turns than its wheels say, in percent for each foot per second. **Slower When Cold** is how much slower it is with a cold motor than with a warm one, in percent. 0 switches each off. Both were measured for this locomotive.
+
+        **Light Levels** set how bright each group is. A change shows at once on lights that are on. Auto On Below and Auto Off Above belong to the Auto choice of Lights: the light level at which the train's lights go on and off. Keep a gap between the two, so the lights can't flicker. **Dim Reader Cars** lets the cars with a card reader dim their lights; when it is off, their lights are only fully on or off.
+
+        **Charging Point** and **Maintenance Point:** the numbers of the cards under the track. The train slows to the Crawl Speed at the Slow-Down Card and stops at the card of that place. The Crawl Speed is the same for both. The Slow-Down Card should lie about 5 feet before it, where the locomotive has left the curve. Above 70% the train already slows to 70% at the Early Slow-Down Card, about 9 feet before that one. Change them only when the cards move.
+
+        **Automatic Stops:** each switch that is on makes the train stop by itself in that case and lock until you press Resume. **Train Derails** compares the time between two cards with the normal time and stops the train when both reader cars become too slow, when one of them is far too slow, when no card comes in time, or when Cruise Control finds the motor pulling much harder than usual. It works going forward only. The Front Reader Timeout is how long the front reader may go without a card while the train runs; it only counts while Front Reader Silent is on.
+      grid_options:
+        columns: full
+  subview: true
+  back_path: /dashboard-trains/train-25

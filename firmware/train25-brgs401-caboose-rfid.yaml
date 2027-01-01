@@ -1,0 +1,14 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: the caboose (Bachmann #401; last car, rear tag reader) in TRAIN 25
+# Only this car's own values; everything else is in garden-train-car-wifi.yaml, which also explains how to update it.
+# ============================================
+substitutions:
+  name: train25-brgs401-caboose-rfid
+  friendly_name: Train25 BRGS401 Caboose RFID
+  addressable_leds: "1"         # no colour strip on this car; 1 = the smallest ESPHome accepts
+  lamps_fitted: "0x000F"         # tail lights 0 / 1, platform lights 2 / 3
+
+packages:
+  car: !include garden-train-car-wifi.yaml

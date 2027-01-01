@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# =============================================================================
+# GARDEN TRAIN HEARTBEAT: tells every connected train brain every 2 s that HA is alive
+# =============================================================================
+# A brain stops its train 5 s after the last call ("Home Assistant lost", stop code 3), so never add a delay or a
+# condition on Run here: the calls must already be arriving BEFORE Run is pressed.
+# One `if` block per brain, side by side; add a brain's block only once HA has that brain.
+# It runs 43,200 times a day, so keep it out of the history. Logbook: below. Recorder, in configuration.yaml:
+#   recorder:
+#     exclude:
+#       entities:
+#         - automation.garden_train_heartbeat
+# =============================================================================
+
+logbook:
+  exclude:
+    entities:
+      - automation.garden_train_heartbeat
+
+automation:
+  - id: garden_train_heartbeat
+    alias: "Garden train heartbeat"
+    description: >-
+      Tells every connected garden-train brain every 2 s that Home Assistant is alive, all brains side by side. A brain
+      stops its train 5 s after the last call (stop code 3).
+    mode: single
+    max_exceeded: silent
+    trace:
+      stored_traces: 1
+    triggers:
+      - trigger: time_pattern
+        seconds: "/2"
+    actions:
+      - parallel:
+          - if:
+              - condition: template
+                value_template: "{{ states('sensor.train25_uptime') not in ['unavailable', 'unknown'] }}"
+            then:
+              - action: esphome.train25_ha_heartbeat
+                continue_on_error: true

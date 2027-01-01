@@ -1,0 +1,6 @@
+(version 1)
+# The 25 V car line keeps 0.4 mm from every pad that is soldered by hand
+# (through-hole: J1, J2, the XIAO) other than its own.
+(rule "car line near hand-soldered pads"
+  (constraint clearance (min 0.4mm))
+  (condition "A.Pad_Type == 'Through-hole' && (B.NetName == '/CAR_IN' || B.NetName == '/CAR+') && A.NetName != B.NetName"))

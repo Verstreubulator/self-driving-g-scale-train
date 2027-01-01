@@ -1,0 +1,1120 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# =============================================================================
+# TRAIN 25 SMART CHARGING ("Keep Ready")
+# =============================================================================
+# SAFETY: these numbers are for ONE battery (Tenergy 31942, 6 cells) and ONE charger. Another battery needs its own numbers.
+# Name your smart plug switch.train_charger and its power reading sensor.train_charger_power.
+# ALL TEMPERATURES ARE IN °F. If your Home Assistant uses °C, change 41, 43, 103.9 and 104 to 5, 6, 39.9 and 40 everywhere,
+# also in the messages.
+#
+# The charger (Mean Well HLG-40H-24A, set to 24.9 V, 1 A) never stops by itself. It sits on
+# the Zigbee plug switch.train_charger (Tuya, metering). The train's brain (train25) measures
+# the battery: sensor.train25_pack_voltage / _pack_current (NEGATIVE = charging) /
+# _pack_temperature (°F).
+#
+# Keep Ready ON = the charger cable is in the train and HA looks after the battery:
+#   START a top-up at <= 24.0 V when: brain online, battery 18.0-24.0 V, 43-104 °F and at or
+#         above 43 °F for the last 30 min (binary_sensor.train25_battery_warm_enough), Run off, no fault latched.
+#   STOP  when: current tapers (> -0.10 A for 3 min, 10+ min into a charge) = topped up;
+#         Keep Ready switched off; brain silent 2 min;
+#         charger on with the battery below 41 °F, or no temperature reading, for 3 min in a row
+#         (binary_sensor.train25_charging_too_cold), however the charger was switched on.
+#   FAULT (plug off + notification + latch until Keep Ready is switched off and on again):
+#         no charge current 2 min after the plug turns on; voltage > 24.75 V for 1 min;
+#         battery >= 104 °F; 4 h on the charger.
+#   Every stop is also re-checked once a minute, so a lost Zigbee "off" is sent again, and a limit that
+#   was already passed when the plug came on or HA started still counts. Plug doesn't obey = "pull the plug" notification.
+# Cable: the brain only sees the charger while the plug is on
+#   ("On charger" = the pack gives < 15 mA). So:
+#   - UNPLUGGED while charging (On charger goes off, charge had flowed) -> plug off, Keep Ready
+#     off, quietly.
+#   - RUN pressed while Keep Ready is on, the cable might be in, or HA is still to look for the cable (every start after a drive) -> cable check: plug on for up
+#     to 25 s; On charger comes on = cable in -> Run refused + notification; else Keep Ready off,
+#     plug off, and what was pressed goes ahead. Lights off during the check. Battery below 41 °F or from 104 °F, charging locked, or
+#     the plug not answering = no check: HA asks the person to look, and the same button again within 2 min starts the train (Run, Demo, Stop at Charging Point or Stop at Maintenance Point; Stop or a safety stop cancels it). "Cable might be in" = set at every plug-on and when Keep Ready is switched on, cleared when HA sees
+#     the cable out.
+#   - Plug switched ON by a person (voice, app, the plug's button; context without a parent)
+#     = Keep Ready on, and a latched fault is cleared. Switched OFF by a person = Keep Ready off. HA's own switching never arms
+#     or disarms.
+#   - Brain silent 2 min -> plug off (stop rule); silent 20 min -> Keep Ready off.
+#   - LOOK FOR THE CABLE (added after the battery ran down to 18.55 V):
+#     when HA itself switched Keep Ready off (cable check before Run, unplugged, train off 20 min), it
+#     remembers that (train25_look_for_cable). Then, with Run off for 5 min and the battery at <= 24.0 V,
+#     it switches the plug on for up to 25 s every 15 min: cable in -> Keep Ready on and it charges;
+#     else plug off again. AT THE CHARGING POINT: 1 min after arriving, then every 2 min for
+#     30 min. A person switching Keep Ready or the charger off is never overruled.
+# Low battery: a notification at 22.0 V and again at 20.5 V when nothing charges and the motor has stood still for 5 min
+#   (not "Run off": after a safety stop, also the one at 19.8 V, Run stays on). Problems that were there before Home Assistant
+#   started are looked for 6 min after every start.
+# The stop rules also cover a plug switched on by hand.
+# HA down = no rules; the charger then holds the pack at about 24.6 V and the battery's own
+# board cuts off at 25.2 V (last resort). Plug "power outage memory" = off, so a power cut
+# never restarts the charger without HA.
+# =============================================================================
+
+input_boolean:
+  train25_keep_ready:
+    name: Train 25 Keep Ready
+    icon: mdi:battery-sync
+  # Run, Demo or one of the two "Stop at ... Point" buttons was pressed and the cable check is running; Stop switches it off = no start.
+  train25_start_pending:
+    name: Train 25 Start Pending
+    icon: mdi:timer-sand
+    initial: false
+  # Home Assistant could not check the cable itself (battery too cold or hot, charging locked, plug not answering) and asked the
+  # person to look. Run pressed again within 2 minutes = "the cable is out".
+  train25_cable_ask:
+    name: Train 25 Cable Ask
+    icon: mdi:eye-outline
+    initial: false
+  # Latched by a fault stop; cleared when Keep Ready is switched on again.
+  train25_charge_fault:
+    name: Train 25 Charge Fault
+    icon: mdi:battery-alert
+  # Set at every plug-on; cleared when HA sees the cable out (unplugged while charging,
+  # or the cable check before Run). On = Run needs a cable check first.
+  train25_cable_maybe_in:
+    name: Train 25 Cable Maybe In
+    icon: mdi:power-plug-outline
+  # HA switched Keep Ready off itself (driving, unplugged, train off): look for the cable again later.
+  # Cleared when Keep Ready turns on or a person switches the charger off.
+  train25_look_for_cable:
+    name: Train 25 Look For Cable
+    icon: mdi:magnify
+  # Charge current seen since the plug last turned on (tells "unplugged" from "never charged").
+  train25_charge_seen:
+    name: Train 25 Charge Seen
+    icon: mdi:battery-charging-outline
+
+  # The plug did not switch off when told to; one notification per event. Starts "off": Home Assistant forgets its
+  # notifications in a restart, so a plug that is still stuck must be reported again.
+  train25_charger_stuck:
+    name: Train 25 Charger Stuck
+    icon: mdi:power-plug-off-outline
+    initial: false
+
+input_datetime:
+  # When the plug last turned on. Persisted (no initial:) so the 4-hour limit survives
+  # an HA restart mid-charge.
+  train25_charge_started:
+    name: Train 25 Charge Started
+    has_date: true
+    has_time: true
+
+input_text:
+  train25_charge_last_stop:
+    name: Train 25 Charge Last Stop
+    max: 120
+
+template:
+  - binary_sensor:
+      - name: "Train 25 Charging"
+        unique_id: train25_charging
+        default_entity_id: binary_sensor.train25_charging
+        device_class: battery_charging
+        state: >-
+          {{ is_state('switch.train_charger', 'on')
+             and states('sensor.train25_pack_current') | float(0) < -0.05 }}
+
+      # Charger on AND battery cold for 3 min in a row = stop. Watches the state,
+      # not the moment of crossing 41 °F, so a charger switched on by hand with an already cold
+      # battery is stopped too. 3 min rides out a short draft. No reading counts as cold.
+      - name: "Train 25 Charging Too Cold"
+        unique_id: train25_charging_too_cold
+        default_entity_id: binary_sensor.train25_charging_too_cold
+        icon: mdi:snowflake-alert
+        delay_on: "00:03:00"
+        state: >-
+          {% set t = states('sensor.train25_pack_temperature') %}
+          {{ is_state('switch.train_charger', 'on')
+             and (not t | is_number or t | float < 41) }}
+
+      # Charger on for 10+ min and the current small for 3 min in a row = topped up. A state, not a moment: after
+      # an HA restart it counts its 3 min again, and a lost "off" is noticed.
+      - name: "Train 25 Charge Tapered"
+        unique_id: train25_charge_tapered
+        default_entity_id: binary_sensor.train25_charge_tapered
+        icon: mdi:battery-check
+        delay_on: "00:03:00"
+        state: >-
+          {% set a = states('sensor.train25_pack_current') %}
+          {{ is_state('switch.train_charger', 'on') and a | is_number and a | float > -0.10
+             and now().timestamp() - state_attr('input_datetime.train25_charge_started', 'timestamp') | float(now().timestamp()) >= 600 }}
+
+      # After a long cold spell the probe on
+      # the outside of the pack warms before the cells do: wait 30 min at 43 °F before charging.
+      # A short restart of the train (update, switch) no longer starts the 30 min over.
+      # Two sensors: this one has no delay and keeps "warm" for about 2 min without a reading (3 at most);
+      # a reading below 43 °F switches it off at once. The next one only counts the 30 minutes.
+      - name: "Train 25 Battery Reading Warm"
+        unique_id: train25_battery_reading_warm
+        default_entity_id: binary_sensor.train25_battery_reading_warm
+        icon: mdi:thermometer
+        state: >-
+          {% set t = states('sensor.train25_pack_temperature') %}
+          {% if t | is_number %}{{ t | float >= 43 }}
+          {% else %}{{ this is defined and this.state == 'on'
+            and (now() - states.sensor.train25_pack_temperature.last_changed).total_seconds() < 120 }}{% endif %}
+      - name: "Train 25 Battery Warm Enough"
+        unique_id: train25_battery_warm_enough
+        default_entity_id: binary_sensor.train25_battery_warm_enough
+        icon: mdi:thermometer-check
+        delay_on: "00:30:00"
+        state: "{{ is_state('binary_sensor.train25_battery_reading_warm', 'on') }}"
+
+  - sensor:
+      - name: "Train 25 Charge Status"
+        unique_id: train25_charge_status
+        default_entity_id: sensor.train25_charge_status
+        icon: >-
+          {% set s = states('sensor.train25_charge_status') %}
+          {% if s == 'Charging' %}mdi:battery-charging
+          {% elif s.startswith('Fault') %}mdi:battery-alert
+          {% elif s == 'Topped up' %}mdi:battery-check
+          {% else %}mdi:battery-sync-outline{% endif %}
+        state: >-
+          {% set v = states('sensor.train25_pack_voltage') %}
+          {% set t = states('sensor.train25_pack_temperature') | float(-100) %}
+          {% set online = v not in ['unknown', 'unavailable', 'none', ''] %}
+          {% if is_state('binary_sensor.train25_charging', 'on') %}Charging
+          {% elif is_state('switch.train_charger', 'on') %}Charger on, starting
+          {% elif is_state('input_boolean.train25_charge_fault', 'on') %}Fault: {{ states('input_text.train25_charge_last_stop') }}
+          {% elif is_state('input_boolean.train25_keep_ready', 'off') %}Keep Ready off
+          {% elif not online %}Waiting: train is off or out of reach
+          {% elif v | float(0) < 18.0 %}Waiting: battery below 18 V, check it first
+          {% elif v | float(0) > 24.0 %}Topped up
+          {% elif not states('sensor.train25_pack_temperature') | is_number %}Waiting: no battery temperature reading
+          {% elif t < 43 %}Waiting: battery too cold (charges from 43 °F)
+          {% elif not is_state('binary_sensor.train25_battery_warm_enough', 'on') %}Waiting: battery warming up (30 min at 43 °F)
+          {% elif t >= 104 %}Waiting: battery too warm
+          {% elif is_state('switch.train25_run', 'on') %}Waiting: Run is on
+          {% else %}Starting a top-up{% endif %}
+        attributes:
+          last_stop: "{{ states('input_text.train25_charge_last_stop') }}"
+
+automation:
+  # ---------------------------------------------------------------------------
+  - id: train25_charge_start
+    alias: "Train 25 — Charger: start a top-up"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.train25_pack_voltage
+        below: 24.0
+        for: "00:02:00"
+      - trigger: state
+        entity_id: input_boolean.train25_keep_ready
+        to: "on"
+        id: arm
+      - trigger: homeassistant
+        event: start
+      - trigger: time_pattern
+        minutes: "/10"
+    actions:
+      - if:
+          - condition: trigger
+            id: arm
+        then:
+          - action: input_boolean.turn_off
+            target: { entity_id: [input_boolean.train25_charge_fault, input_boolean.train25_look_for_cable] }
+          # Keep Ready on = the cable is probably in. Said here too, because with a full or cold battery the plug stays off: else Keep Ready
+          # off again by hand would leave the next Run without a cable check (31 Dec 2026)
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_cable_maybe_in }
+      - condition: state
+        entity_id: input_boolean.train25_keep_ready
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.train25_charge_fault
+        state: "off"
+      - condition: state
+        entity_id: switch.train_charger
+        state: "off"
+      - condition: state
+        entity_id: switch.train25_run
+        state: "off"
+      - condition: template
+        value_template: >-
+          {% set v = states('sensor.train25_pack_voltage') %}
+          {% set t = states('sensor.train25_pack_temperature') %}
+          {# a reading older than 2 minutes says nothing about the battery now #}
+          {{ v | is_number and t | is_number
+             and 18.0 <= v | float <= 24.0
+             and 43 <= t | float < 104
+             and (now() - states.sensor.train25_pack_voltage.last_reported).total_seconds() < 120 }}
+      - condition: state
+        entity_id: binary_sensor.train25_battery_warm_enough
+        state: "on"
+      - action: input_text.set_value
+        target: { entity_id: input_text.train25_charge_last_stop }
+        data: { value: "" }
+      - action: switch.turn_on
+        target: { entity_id: switch.train_charger }
+    mode: single
+
+  # ---------------------------------------------------------------------------
+  # Any plug-on (this rule, the app, a hand press) starts the 4-hour clock.
+  # Below 18 V no rule starts a charge. A person still can, and then no rule stops it. Don't: have such a battery checked first.
+  - id: train25_charge_stamp_start
+    alias: "Train 25 — Charger: stamp the start time"
+    triggers:
+      - trigger: state
+        entity_id: switch.train_charger
+        from: "off"
+        to: "on"
+        id: plug_on
+      - trigger: state
+        entity_id: binary_sensor.train25_charging
+        to: "on"
+        id: charging
+    actions:
+      - if:
+          - condition: trigger
+            id: charging
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_charge_seen }
+        else:
+          - action: input_datetime.set_datetime
+            target: { entity_id: input_datetime.train25_charge_started }
+            data: { timestamp: "{{ now().timestamp() }}" }
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_charge_seen }
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_cable_maybe_in }
+          - action: persistent_notification.dismiss
+            data: { notification_id: train25_cold_low_battery }
+      - if:
+          - condition: trigger
+            id: charging
+        then:
+          - action: persistent_notification.dismiss
+            data: { notification_id: train25_low_battery }
+    mode: queued
+
+  # ---------------------------------------------------------------------------
+  - id: train25_charge_stop
+    alias: "Train 25 — Charger: stop (topped up, or a problem)"
+    triggers:
+      - trigger: template
+        id: no_current
+        value_template: >-
+          {{ is_state('switch.train_charger', 'on')
+             and states('sensor.train25_pack_current') | float(0) > -0.05 }}
+        for: "00:02:00"
+      - trigger: template
+        id: unplugged
+        value_template: >-
+          {{ is_state('switch.train_charger', 'on')
+             and is_state('binary_sensor.train25_on_charger', 'off') }}
+        for: "00:00:15"
+      - trigger: state
+        id: taper
+        entity_id: binary_sensor.train25_charge_tapered
+        to: "on"
+      - trigger: numeric_state
+        id: high_voltage
+        entity_id: sensor.train25_pack_voltage
+        above: 24.75
+        for: "00:01:00"
+      - trigger: numeric_state
+        id: hot
+        entity_id: sensor.train25_pack_temperature
+        above: 103.9
+      # Battery too cold: just stop for now. Pause below 41 °F (Battery University:
+      # Li-ion fast charge from 41 °F; this supply can't lower its current). 3 min,
+      # also when switched on by hand while already cold (the 3 min are in the sensor's delay_on);
+      # restarts after 30 min at 43 °F via the start rule's 10-minute check. No fault, no notification.
+      - trigger: state
+        id: cold
+        entity_id: binary_sensor.train25_charging_too_cold
+        to: "on"
+      - trigger: state
+        id: brain_lost
+        entity_id: sensor.train25_pack_voltage
+        to: ["unavailable", "unknown"]
+        for: "00:02:00"
+      - trigger: time_pattern
+        id: timeout
+        minutes: "/1"
+      - trigger: state
+        id: keep_ready_off
+        entity_id: input_boolean.train25_keep_ready
+        to: "off"
+    conditions:
+      - condition: state
+        entity_id: switch.train_charger
+        state: "on"
+    actions:
+      - variables:
+          # its own timestamp, not as_timestamp(state): that one counts in the computer's time zone, not Home Assistant's
+          minutes_on: >-
+            {{ ((now().timestamp() - state_attr('input_datetime.train25_charge_started', 'timestamp') | float(0)) / 60) | round(0) }}
+          stop: >-
+            {% set tid = trigger.id %}
+            {% set seen = is_state('input_boolean.train25_charge_seen', 'on') %}
+            {% set v = states('sensor.train25_pack_voltage') %}
+            {% set t = states('sensor.train25_pack_temperature') %}
+            {# plug on for a few seconds: its start time is written by then #}
+            {% set each_min = tid == 'timeout' and (now() - states.switch.train_charger.last_changed).total_seconds() > 5 %}
+            {% if tid == 'unplugged' and seen %}unplug|cable unplugged, Keep Ready off
+            {% elif tid == 'no_current' and minutes_on < 10 and not seen and is_state('binary_sensor.train25_on_charger', 'on') and v | float(0) >= 24.2 %}ok|battery already full
+            {# Keep Ready off = nobody wanted to charge: a cable check that a restart or reload cut short #}
+            {% elif tid == 'no_current' and not seen and is_state('input_boolean.train25_keep_ready', 'off') %}ok|cable check cut short
+            {% elif tid == 'no_current' and minutes_on < 10 and not seen %}fault|no charge current after the plug turned on: is the charger cable in the train?
+            {% elif tid == 'taper' %}ok|topped up
+            {% elif tid == 'high_voltage' %}fault|battery above 24.75 V
+            {% elif tid == 'hot' %}fault|battery reached 104 °F
+            {% elif tid == 'cold' %}ok|{{ 'battery below 41 °F, waiting for it to warm up' if states('sensor.train25_pack_temperature') | is_number else 'no battery temperature reading' }}
+            {% elif tid == 'brain_lost' %}ok|train went silent
+            {% elif each_min and minutes_on >= 1 and is_state('input_boolean.train25_charge_fault', 'on') %}again|the plug was still on after a fault
+            {% elif each_min and t | is_number and t | float >= 104 %}fault|battery reached 104 °F
+            {% elif each_min and v | is_number and v | float > 24.8 %}fault|battery above 24.8 V
+            {% elif each_min and minutes_on >= 240 %}fault|4 hours on the charger
+            {% elif each_min and is_state('binary_sensor.train25_charging_too_cold', 'on') %}ok|{{ 'battery below 41 °F, waiting for it to warm up' if t | is_number else 'no battery temperature reading' }}
+            {% elif each_min and not v | is_number and minutes_on >= 3 and (now() - states.sensor.train25_pack_voltage.last_changed).total_seconds() >= 120 %}ok|train went silent
+            {# connected, but the battery sensor sends nothing new (normally every 10 s): no other rule here can see a problem then #}
+            {% elif each_min and minutes_on >= 3 and (now() - states.sensor.train25_pack_voltage.last_reported).total_seconds() >= 180
+               and (now() - states.sensor.train25_pack_current.last_reported).total_seconds() >= 180 %}ok|no new battery readings for 3 minutes
+            {% elif each_min and is_state('binary_sensor.train25_charge_tapered', 'on') %}ok|topped up
+            {% elif each_min and minutes_on >= 3 and is_state('input_boolean.train25_keep_ready', 'off') %}ok|Keep Ready is off
+            {% elif tid == 'keep_ready_off' %}ok|Keep Ready switched off
+            {% else %}none|{% endif %}
+          kind: "{{ stop.split('|')[0] }}"
+          reason: "{{ stop.split('|')[1] }}"
+      - condition: template
+        value_template: "{{ kind != 'none' and is_state('switch.train_charger', 'on') }}"
+      # The reason first, then the plug: "switched by a person" below knows HA's own stop by this fresh text.
+      - action: input_text.set_value
+        target: { entity_id: input_text.train25_charge_last_stop }
+        data:
+          value: >-
+            {% set old = states('input_text.train25_charge_last_stop').split(': ', 1) %}
+            {% if kind == 'again' and old | length == 2 %}{{ (now().strftime('%b %-d %-I:%M %p') ~ ': ' ~ old[1])[:120] }}
+            {% else %}{{ (now().strftime('%b %-d %-I:%M %p') ~ ': ' ~ reason ~ ' (' ~ states('sensor.train25_pack_voltage') | float(0) | round(2) ~ ' V)')[:120] }}{% endif %}
+      - action: switch.turn_off
+        target: { entity_id: switch.train_charger }
+      - if:
+          - condition: template
+            value_template: "{{ kind == 'unplug' }}"
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_look_for_cable }
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_keep_ready }
+          # With the lights on, the train can use more than the charger gives and look unplugged when it isn't:
+          # then "cable might be in" stays set and the next Run checks the cable first.
+          - condition: state
+            entity_id: switch.train25_all_lights
+            state: "off"
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_cable_maybe_in }
+      - if:
+          - condition: template
+            value_template: "{{ kind == 'fault' }}"
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_charge_fault }
+          - action: persistent_notification.create
+            data:
+              notification_id: train25_charge_fault
+              title: "\U0001F534 Train 25 — Charging Stopped"
+              message: >-
+                {{ now().strftime('%B %-d, %-I:%M %p') }} — Home Assistant told the charger plug to switch off:
+                {{ reason }}. Battery {{ states('sensor.train25_pack_voltage') | float(0) | round(2) }} V,
+                {{ states('sensor.train25_pack_temperature') | float(0) | round(0) }} °F, after {{ minutes_on }} min.
+                It won't charge again until you check it and switch Keep Ready off and on, or switch Train Charger on
+                ([Trains dashboard](/dashboard-trains/train-25)).
+      # Did the plug obey? If not, the once-a-minute check above keeps sending "off"; notify once.
+      - wait_template: "{{ is_state('switch.train_charger', 'off') }}"
+        timeout: "00:00:30"
+        continue_on_timeout: true
+      - condition: template
+        value_template: "{{ not wait.completed and is_state('input_boolean.train25_charger_stuck', 'off') }}"
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.train25_charger_stuck }
+      - action: persistent_notification.create
+        data:
+          notification_id: train25_charger_stuck
+          title: "\U0001F534 Train 25 — Charger Doesn't Switch Off"
+          message: >-
+            {{ now().strftime('%B %-d, %-I:%M %p') }} — The charger plug was told to switch off and is still on
+            ({{ reason }}). Home Assistant tries again every minute. Pull the charger out of the wall
+            ([Trains dashboard](/dashboard-trains/train-25)).
+    mode: queued
+
+  # ---------------------------------------------------------------------------
+  # After a Home Assistant restart: the fault lock is remembered, but its notification is gone, so show it again.
+  # A reload of the automations ends a cable check halfway: without this, Run would stay blocked until Stop is pressed.
+  - id: train25_after_restart
+    alias: "Train 25 — Charger: after a restart"
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: automation_reloaded
+      # A plug that was switched on while Home Assistant (or the plug's radio) was down passes no "off to on"
+      - trigger: state
+        id: plug_back
+        entity_id: switch.train_charger
+        from: ["unavailable", "unknown"]
+        to: "on"
+    actions:
+      - if:
+          - condition: state
+            entity_id: switch.train_charger
+            state: "on"
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_cable_maybe_in }
+      - condition: template
+        value_template: "{{ trigger.id != 'plug_back' }}"
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.train25_start_pending }
+      - condition: state
+        entity_id: input_boolean.train25_charge_fault
+        state: "on"
+      - action: persistent_notification.create
+        data:
+          notification_id: train25_charge_fault
+          title: "\U0001F534 Train 25 — Charging Stopped"
+          message: >-
+            {{ states('input_text.train25_charge_last_stop') }}. Still locked after a restart of Home Assistant.
+            It won't charge again until you check it and switch Keep Ready off and on, or switch Train Charger on
+            ([Trains dashboard](/dashboard-trains/train-25)).
+    mode: single
+
+  # ---------------------------------------------------------------------------
+  # A problem that is over takes its red notification with it.
+  - id: train25_charge_notes_done
+    alias: "Train 25 — Charger: remove solved notifications"
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.train25_charge_fault
+        to: "off"
+        id: train25_charge_fault
+      - trigger: state
+        entity_id: input_boolean.train25_charger_stuck
+        to: "off"
+        id: train25_charger_stuck
+    actions:
+      - action: persistent_notification.dismiss
+        data: { notification_id: "{{ trigger.id }}" }
+    mode: queued
+
+  # ---------------------------------------------------------------------------
+  # The plug says "off" but the train still sees the charger: the plug's relay is stuck closed.
+  - id: train25_charger_stuck_closed
+    alias: "Train 25 — Charger: plug off, but still charging"
+    triggers:
+      - trigger: template
+        id: stuck
+        value_template: >-
+          {{ is_state('switch.train_charger', 'off') and is_state('binary_sensor.train25_on_charger', 'on') }}
+        for: "00:05:00"
+      # No answer from the plug: none of the stop rules can switch it off now
+      - trigger: template
+        id: no_answer
+        value_template: >-
+          {{ not (is_state('switch.train_charger', 'on') or is_state('switch.train_charger', 'off'))
+             and (is_state('binary_sensor.train25_on_charger', 'on') or states('sensor.train25_pack_current') | float(0) < -0.05) }}
+        for: "00:05:00"
+      - trigger: state                         # only when the train is silent too: else the line above knows better
+        id: no_answer_silent
+        entity_id: switch.train_charger
+        from: "on"
+        to: ["unavailable", "unknown"]
+        for: "00:05:00"
+      - trigger: state
+        id: "off"
+        entity_id: switch.train_charger
+        to: "off"
+        for: "00:01:00"
+    actions:
+      - if:
+          - condition: trigger
+            id: "off"
+        then:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_charger_stuck }
+        else:
+          - condition: template
+            value_template: "{{ trigger.id != 'no_answer_silent' or not states('sensor.train25_pack_voltage') | is_number }}"
+          - action: switch.turn_off            # once more: perhaps only the plug's report was wrong
+            continue_on_error: true
+            target: { entity_id: switch.train_charger }
+          - action: persistent_notification.create
+            data:
+              notification_id: train25_charger_stuck
+              title: "\U0001F534 Train 25 — Charger Doesn't Switch Off"
+              message: >-
+                {% if not is_state('switch.train_charger', 'off') %}{{ now().strftime('%B %-d, %-I:%M %p') }} — The charger plug has not answered for
+                5 minutes and may still be on. Home Assistant can't switch it off now: pull the charger out of the wall
+                {% else %}{{ now().strftime('%B %-d, %-I:%M %p') }} — The charger plug says it is off, but the train still gets
+                current from the charger. Pull the charger out of the wall and don't use this plug again
+                {% endif %}([Trains dashboard](/dashboard-trains/train-25)).
+    mode: queued
+
+  # ---------------------------------------------------------------------------
+  # Run pressed while the cable might be in: check before the train may move.
+  - id: train25_keep_ready_blocks_run
+    alias: "Train 25 — Cable check before Run"
+    triggers:
+      - trigger: state
+        entity_id: switch.train25_run
+        to: "on"
+    conditions:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: input_boolean.train25_keep_ready
+            state: "on"
+          - condition: state
+            entity_id: input_boolean.train25_cable_maybe_in
+            state: "on"
+          # A cable plugged in after a drive is unknown here until the next look for it
+          - condition: state
+            entity_id: input_boolean.train25_look_for_cable
+            state: "on"
+    actions:
+      # What was pressed: Demo and the two "Stop at ... Point" switches also turn Run on. The train reports them just before Run.
+      - delay: { milliseconds: 200 }
+      - variables:
+          start_with: >-
+            {{ 'switch.train25_demo' if is_state('switch.train25_demo', 'on')
+               else 'switch.train25_stop_at_charging_point' if is_state('switch.train25_stop_at_charging_point', 'on')
+               else 'switch.train25_stop_at_maintenance_point' if is_state('switch.train25_stop_at_maintenance_point', 'on')
+               else 'switch.train25_run' }}
+      - condition: template                  # Run off again = Stop was pressed at once (or the train refused: on its charger)
+        value_template: "{{ is_state('switch.train25_run', 'on') or is_state('binary_sensor.train25_on_charger', 'on') }}"
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.train25_start_pending }
+      - action: switch.turn_off
+        target: { entity_id: switch.train25_run }
+      # The motor output came on for a moment, and that lets the train's Auto lights switch on: wait for them, so the check sees them (31 Dec 2026)
+      - delay: { milliseconds: 1500 }
+      - condition: state                     # Stop was pressed meanwhile
+        entity_id: input_boolean.train25_start_pending
+        state: "on"
+      - variables:
+          plug_was_on: "{{ is_state('switch.train_charger', 'on') }}"
+          lights_were_on: "{{ is_state('switch.train25_all_lights', 'on') }}"
+          lights_taken: false
+          online: "{{ states('sensor.train25_pack_voltage') | is_number }}"
+          seen_now: >-
+            {{ is_state('binary_sensor.train25_on_charger', 'on')
+               or is_state('binary_sensor.train25_charging', 'on') }}
+          # The person looked: Run pressed again after "Look at the Cable"
+          confirmed: >-
+            {% set ask = states.input_boolean.train25_cable_ask %}
+            {{ ask is not none and ask.state == 'on' and 3 <= (now() - ask.last_changed).total_seconds() <= 120 }}
+          # The check gives the battery current for up to 25 s: not when that is not allowed
+          why_not: >-
+            {% set t = states('sensor.train25_pack_temperature') %}
+            {% if is_state('switch.train_charger', 'on') %}
+            {% elif not is_state('switch.train_charger', 'off') %}the charger plug does not answer
+            {% elif is_state('input_boolean.train25_charge_fault', 'on')
+               and 'no charge current' not in states('input_text.train25_charge_last_stop') %}charging is locked after a problem
+            {% elif not t | is_number %}there is no battery temperature reading
+            {% elif t | float < 41 %}the battery is too cold to switch the charger on
+            {% elif t | float >= 104 %}the battery is too hot to switch the charger on
+            {% endif %}
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.train25_cable_ask }
+      - if:
+          - condition: template
+            value_template: "{{ not online }}"
+        then:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_start_pending }
+          - action: persistent_notification.create
+            data:
+              notification_id: train25_keep_ready_run
+              title: "Train 25 — Start Refused"
+              message: >-
+                {{ now().strftime('%B %-d, %-I:%M %p') }} — Train 25 is offline, so Home Assistant
+                can't check whether the charger cable is still plugged in. Switch the train on and try again.
+          - stop: "train offline"
+      - if:
+          - condition: template
+            value_template: "{{ not seen_now and not confirmed and why_not | trim == '' }}"
+        then:
+          # Many lights can use more than the charger gives, then the train doesn't notice it: lights off for the check.
+          - if:
+              - condition: template
+                value_template: "{{ lights_were_on }}"
+            then:
+              - action: scene.create           # remember every light as it is now
+                data:
+                  scene_id: train25_lights_before_check
+                  snapshot_entities: [light.train25_headlight, light.train25_cab_light, light.train25_car_lamps, light.train25_light_strips, switch.train25_end_lights]
+              - action: switch.turn_off
+                target: { entity_id: switch.train25_all_lights }
+              - variables: { lights_taken: true }
+              - wait_template: "{{ is_state('switch.train25_all_lights', 'off') }}"
+                timeout: "00:00:05"
+                continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ not plug_was_on }}"
+            then:
+              - action: switch.turn_on
+                target: { entity_id: switch.train_charger }
+          - wait_template: >-
+              {{ is_state('binary_sensor.train25_on_charger', 'on')
+                 or is_state('input_boolean.train25_start_pending', 'off') }}
+            timeout: "00:00:25"
+            continue_on_timeout: true
+      - variables:
+          cable_in: "{{ seen_now or is_state('binary_sensor.train25_on_charger', 'on') }}"
+          # "Out" counts only when the charger really was on (10 s at least: a slow plug proves nothing), no light was in the way and the train answered; or when the person has
+          # looked; or when the unplug rule saw the cable go while this ran
+          cable_out: >-
+            {{ not cable_in and (confirmed or (why_not | trim == '' and is_state('binary_sensor.train25_on_charger', 'off')
+               and ((is_state('switch.train_charger', 'on') and (now() - states.switch.train_charger.last_changed).total_seconds() >= 10
+                     and is_state('switch.train25_all_lights', 'off'))
+                    or (plug_was_on and is_state('input_boolean.train25_cable_maybe_in', 'off'))))) }}
+      - if:
+          - condition: template
+            value_template: "{{ lights_taken }}"
+        then:
+          - action: scene.turn_on
+            target: { entity_id: scene.train25_lights_before_check }
+      - if:                                  # Stop pressed before the check was done: no start, Keep Ready stays on
+          - condition: template
+            value_template: "{{ not cable_in and is_state('input_boolean.train25_start_pending', 'off') }}"
+        then:
+          - if:
+              - condition: template
+                value_template: "{{ not plug_was_on }}"
+            then:
+              - if:                        # a locked charger keeps its reason
+                  - condition: state
+                    entity_id: input_boolean.train25_charge_fault
+                    state: "off"
+                then:
+                  - action: input_text.set_value
+                    target: { entity_id: input_text.train25_charge_last_stop }
+                    data:
+                      value: "{{ now().strftime('%b %-d %-I:%M %p') }}: cable check cancelled"
+              - action: switch.turn_off
+                target: { entity_id: switch.train_charger }
+          - stop: "start cancelled"
+      # "Start pending" stays on until just before the start, so Stop still works while the charger is switched off.
+      - if:
+          - condition: template
+            value_template: "{{ not cable_out }}"
+        then:
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_start_pending }
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ cable_in }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ not plug_was_on }}"
+                then:
+                  - if:                        # a locked charger keeps its reason
+                      - condition: state
+                        entity_id: input_boolean.train25_charge_fault
+                        state: "off"
+                    then:
+                      - action: input_text.set_value
+                        target: { entity_id: input_text.train25_charge_last_stop }
+                        data:
+                          value: "{{ now().strftime('%b %-d %-I:%M %p') }}: cable check, the cable is in"
+                  - action: switch.turn_off
+                    target: { entity_id: switch.train_charger }
+              - action: persistent_notification.create
+                data:
+                  notification_id: train25_keep_ready_run
+                  title: "Train 25 — Start Refused"
+                  message: >-
+                    {{ now().strftime('%B %-d, %-I:%M %p') }} — The charger cable is still plugged into
+                    Train 25. Unplug it from the train, then start it again.
+          - conditions:
+              - condition: template
+                value_template: "{{ not cable_out }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ not plug_was_on and why_not | trim == '' }}"
+                then:
+                  - if:                        # a locked charger keeps its reason
+                      - condition: state
+                        entity_id: input_boolean.train25_charge_fault
+                        state: "off"
+                    then:
+                      - action: input_text.set_value
+                        target: { entity_id: input_text.train25_charge_last_stop }
+                        data:
+                          value: "{{ now().strftime('%b %-d %-I:%M %p') }}: cable check not possible"
+                  - action: switch.turn_off
+                    target: { entity_id: switch.train_charger }
+              - action: input_boolean.turn_on
+                target: { entity_id: input_boolean.train25_cable_ask }
+              - action: persistent_notification.create
+                data:
+                  notification_id: train25_keep_ready_run
+                  title: "Train 25 — Look at the Cable"
+                  message: >-
+                    {{ now().strftime('%B %-d, %-I:%M %p') }} — Not started: Home Assistant can't check the charger cable, because
+                    {{ why_not | trim if why_not | trim else 'the charger plug or the lights did not obey' }}.
+                    Look at the train. If the cable is out, press the same button again within 2 minutes.
+        default:
+          - action: input_text.set_value
+            target: { entity_id: input_text.train25_charge_last_stop }
+            data:
+              value: "{{ now().strftime('%b %-d %-I:%M %p') }}: cable out, Keep Ready off for driving"
+          - action: switch.turn_off
+            target: { entity_id: switch.train_charger }
+          - action: input_boolean.turn_off
+            target: { entity_id: [input_boolean.train25_keep_ready, input_boolean.train25_cable_maybe_in] }
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_look_for_cable }
+          - action: persistent_notification.dismiss
+            data: { notification_id: train25_keep_ready_run }
+          - condition: state                 # Stop was pressed meanwhile: no start
+            entity_id: input_boolean.train25_start_pending
+            state: "on"
+          - action: input_boolean.turn_off
+            target: { entity_id: input_boolean.train25_start_pending }
+          - action: switch.turn_on
+            target: { entity_id: "{{ start_with }}" }
+          # Stay busy until Run is reported on: this start must not start another check
+          - wait_template: "{{ is_state('switch.train25_run', 'on') }}"
+            timeout: "00:00:05"
+            continue_on_timeout: true
+          - delay: "00:00:01"
+    mode: single
+    max_exceeded: silent
+
+  # ---------------------------------------------------------------------------
+  # Run pressed a second time while the cable check still runs: not yet.
+  - id: train25_no_run_during_cable_check
+    alias: "Train 25 — No second Run during the cable check"
+    triggers:
+      - trigger: state
+        entity_id: switch.train25_run
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.train25_start_pending
+        state: "on"
+    actions:
+      - action: switch.turn_off
+        target: { entity_id: switch.train25_run }
+    mode: single
+    max_exceeded: silent
+
+  # ---------------------------------------------------------------------------
+  # Emergency Stop (or any other safety stop) during the cable check: forget the start, or Resume within the same 25 s would be followed
+  # by a train that drives off by itself.
+  - id: train25_safety_stop_cancels_start
+    alias: "Train 25 — Safety stop cancels a waiting start"
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.train25_safety_stop
+        to: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.train25_start_pending }
+    mode: single
+
+  # ---------------------------------------------------------------------------
+  # A person switching the plug (voice, app, the plug's button) arms or disarms Keep Ready.
+  # HA's own switching is ignored: it carries a parent context, except from a timer (25 Dec 2026: the
+  # 4-hour stop looked like a person). So also ignored: a switch-off within 30 s of a stop reason written since it was on, a switch-on during the cable check,
+  # and anything while "Look for the cable" runs.
+  - id: train25_charger_by_hand
+    alias: "Train 25 — Charger switched by a person: Keep Ready on/off"
+    triggers:
+      - trigger: state
+        entity_id: switch.train_charger
+        from: "off"
+        to: "on"
+      - trigger: state
+        entity_id: switch.train_charger
+        from: "on"
+        to: "off"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set txt = states.input_text.train25_charge_last_stop %}
+          {% set own_stop = trigger.to_state.state == 'off' and txt.state not in ['', 'unknown']
+             and (now() - txt.last_changed).total_seconds() < 30
+             and txt.last_changed > trigger.from_state.last_changed %}
+          {% set own_check = trigger.to_state.state == 'on' and is_state('input_boolean.train25_start_pending', 'on') %}
+          {{ trigger.to_state.context.parent_id is none and not own_stop and not own_check
+             and states.automation | selectattr('attributes.id', 'defined')
+             | selectattr('attributes.id', 'eq', 'train25_charge_look_for_cable') | map(attribute='attributes.current') | sum == 0 }}
+    actions:
+      - if:
+          - condition: template
+            value_template: "{{ trigger.to_state.state == 'on' }}"
+        then:
+          # Keep Ready may still be on after a fault, so its "off to on" can't clear the fault: clear it here.
+          - action: input_boolean.turn_off
+            target: { entity_id: [input_boolean.train25_charge_fault, input_boolean.train25_look_for_cable] }
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_keep_ready }
+        else:
+          - action: input_boolean.turn_off
+            target: { entity_id: [input_boolean.train25_keep_ready, input_boolean.train25_look_for_cable] }
+          - action: input_text.set_value
+            target: { entity_id: input_text.train25_charge_last_stop }
+            data:
+              value: "{{ now().strftime('%b %-d %-I:%M %p') }}: charger switched off by hand or voice, Keep Ready off"
+    mode: queued
+
+  # ---------------------------------------------------------------------------
+  # Train switched off (silent 20 min, not just a restart or update): disarm.
+  - id: train25_charger_disarm_when_off
+    alias: "Train 25 — Train off 20 min: Keep Ready off"
+    triggers:
+      - trigger: state
+        entity_id: sensor.train25_pack_voltage
+        to: ["unavailable", "unknown"]
+        for: "00:20:00"
+      - trigger: time_pattern                # a restart of Home Assistant ends the 20-minute wait above
+        minutes: "/10"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set v = states.sensor.train25_pack_voltage %}
+          {{ v is not none and not v.state | is_number and (now() - v.last_changed).total_seconds() >= 1195 }}
+      - condition: state
+        entity_id: input_boolean.train25_keep_ready
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target: { entity_id: input_boolean.train25_keep_ready }
+      - action: input_boolean.turn_on
+        target: { entity_id: input_boolean.train25_look_for_cable }
+      - action: input_text.set_value
+        target: { entity_id: input_text.train25_charge_last_stop }
+        data:
+          value: "{{ now().strftime('%b %-d %-I:%M %p') }}: train off for 20 minutes, Keep Ready off"
+    mode: single
+
+  # ---------------------------------------------------------------------------
+  # HA can't switch the train off, so when the battery is
+  # low while too cold to charge, say so. No charging below 41 °F, ever. Cleared by
+  # the start rule's next top-up (persistent_notification.dismiss in train25_charge_stamp_start).
+  - id: train25_cold_low_battery_alert
+    alias: "Train 25 — Charger: low battery while too cold"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.train25_pack_voltage
+        below: 22.01
+        for: "00:05:00"
+      - trigger: numeric_state
+        entity_id: sensor.train25_pack_voltage
+        below: 20.5
+        for: "00:05:00"
+      - trigger: numeric_state
+        entity_id: sensor.train25_pack_temperature
+        below: 41
+        for: "00:05:00"
+    conditions:
+      - condition: state
+        entity_id: input_boolean.train25_keep_ready
+        state: "on"
+      # Not charging: also when the plug doesn't answer (pulled out of the wall)
+      - condition: template
+        value_template: "{{ not is_state('switch.train_charger', 'on') and not is_state('binary_sensor.train25_on_charger', 'on') }}"
+      - condition: template
+        value_template: >-
+          {% set v = states('sensor.train25_pack_voltage') %}
+          {% set t = states('sensor.train25_pack_temperature') %}
+          {{ v | is_number and t | is_number and v | float <= 22.0 and t | float < 43 }}
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: train25_cold_low_battery
+          title: "Train 25 — Battery Low, Too Cold to Charge"
+          message: >-
+            {{ now().strftime('%B %-d, %-I:%M %p') }} — Train 25's battery is down to
+            {{ states('sensor.train25_pack_voltage') | float(0) | round(2) }} V and only
+            {{ states('sensor.train25_pack_temperature') | float(0) | round(0) }} °F, too cold to charge (needs 43 °F for 30 minutes).
+            The train uses about 0.16 A while on: switch it off with its main switch until it warms up
+            ([Trains dashboard](/dashboard-trains/train-25)).
+    mode: single
+
+  # ---------------------------------------------------------------------------
+  # The three messages above fire when something CHANGES. What was already wrong when Home Assistant started would never be told
+  # (and a restart deletes the old messages): look once, 6 minutes later. Each message keeps its own conditions.
+  - id: train25_messages_after_start
+    alias: "Train 25 — Charger: look for old problems after a start"
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: event
+        event_type: automation_reloaded
+    actions:
+      - delay: "00:06:00"
+      - variables:
+          no_answer: >-
+            {{ not (is_state('switch.train_charger', 'on') or is_state('switch.train_charger', 'off'))
+               and (is_state('binary_sensor.train25_on_charger', 'on') or states('sensor.train25_pack_current') | float(0) < -0.05) }}
+          stuck: "{{ is_state('switch.train_charger', 'off') and is_state('binary_sensor.train25_on_charger', 'on') }}"
+      - repeat:
+          for_each:
+            - { id: train25_charger_stuck_closed, when: "{{ no_answer or stuck }}" }
+            - { id: train25_low_battery_alert, when: true }
+            - { id: train25_cold_low_battery_alert, when: true }
+          sequence:
+            - variables:
+                rule: "{{ states.automation | selectattr('attributes.id', 'defined') | selectattr('attributes.id', 'eq', repeat.item.id) | map(attribute='entity_id') | first | default('') }}"
+                told: "{{ state_attr(rule, 'last_triggered') }}"     # not twice: it may have spoken by itself since the start
+            - if:
+                - condition: template
+                  value_template: "{{ repeat.item.when and rule != '' and (told is none or (now() - told).total_seconds() > 420) }}"
+              then:
+                - action: automation.trigger
+                  target: { entity_id: "{{ rule }}" }
+                  data: { skip_condition: false }
+    mode: restart
+
+  # ---------------------------------------------------------------------------
+  # Keep Ready goes off for driving, and nothing switched it on again afterwards.
+  - id: train25_charge_look_for_cable
+    alias: "Train 25 — Charger: look for the cable"
+    triggers:
+      - trigger: state
+        entity_id: switch.train25_run
+        to: "off"
+        for: "00:05:00"
+      - trigger: time_pattern
+        minutes: "/15"
+      - trigger: state
+        id: near
+        entity_id: sensor.train25_status
+        to: "at the charging point"
+        for: "00:01:00"
+      - trigger: time_pattern
+        id: near
+        minutes: "/2"
+    conditions:
+      # Look more often, but only at the charging point: 1 min after arriving, then every 2 min for
+      # the first 30 min. Everywhere else, and later, every 15 min (each look switches the plug's relay twice).
+      - condition: template
+        value_template: >-
+          {% set off_s = (now() - states.switch.train25_run.last_changed).total_seconds() %}
+          {% set st = states.sensor.train25_status %}
+          {% set here_s = (now() - st.last_changed).total_seconds() %}
+          {{ (st.state in ['at the charging point', 'already at the charging point'] and 55 <= here_s <= 1800)
+             if trigger.id == 'near' else off_s >= 300 }}
+      - condition: state
+        entity_id: input_boolean.train25_look_for_cable
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.train25_keep_ready
+        state: "off"
+      - condition: state
+        entity_id: input_boolean.train25_charge_fault
+        state: "off"
+      - condition: state
+        entity_id: switch.train_charger
+        state: "off"
+      - condition: state
+        entity_id: switch.train25_run
+        state: "off"
+      # Never below 43 °F, not even for the 25 seconds of the look.
+      - condition: state
+        entity_id: binary_sensor.train25_battery_warm_enough
+        state: "on"
+      - condition: template
+        value_template: >-
+          {% set v = states('sensor.train25_pack_voltage') %}
+          {% set t = states('sensor.train25_pack_temperature') %}
+          {{ v | is_number and 18.0 <= v | float <= 24.0 and t | is_number and t | float < 104
+             and (now() - states.sensor.train25_pack_voltage.last_reported).total_seconds() < 120 }}
+    actions:
+      - action: switch.turn_on
+        target: { entity_id: switch.train_charger }
+      - wait_template: "{{ is_state('binary_sensor.train25_on_charger', 'on') }}"
+        timeout: "00:00:25"
+        continue_on_timeout: true
+      - if:
+          - condition: template
+            value_template: "{{ wait.completed }}"
+        then:
+          - action: input_boolean.turn_on
+            target: { entity_id: input_boolean.train25_keep_ready }
+        else:
+          # "Out" only when the charger really was on and no light was in the way (see the cable check before Run)
+          - variables:
+              cable_out: >-
+                {{ is_state('switch.train_charger', 'on') and (now() - states.switch.train_charger.last_changed).total_seconds() >= 10
+                   and is_state('switch.train25_all_lights', 'off') and is_state('binary_sensor.train25_on_charger', 'off') }}
+          - action: switch.turn_off
+            target: { entity_id: switch.train_charger }
+          # Let the plug report "off" while this still runs, so it isn't taken for a person.
+          - wait_template: "{{ is_state('switch.train_charger', 'off') }}"
+            timeout: "00:00:10"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ cable_out }}"
+            then:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.train25_cable_maybe_in }
+          - delay: "00:00:02"
+    mode: single
+    max_exceeded: silent
+
+  # ---------------------------------------------------------------------------
+  # A train left on without the charger ran its battery down overnight, silently.
+  # 22.0 V leaves several hours. Not while driving, but always when the motor stands still: after the train's own stop
+  # at 19.8 V (or any other safety stop) Run stays on and the electronics go on draining the battery.
+  # Cold + Keep Ready on = the alert above speaks instead.
+  - id: train25_low_battery_alert
+    alias: "Train 25 — Charger: low battery, not charging"
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.train25_pack_voltage
+        below: 22.0
+        for: "00:10:00"
+      - trigger: numeric_state
+        entity_id: sensor.train25_pack_voltage
+        below: 20.5
+        for: "00:05:00"
+      - trigger: numeric_state
+        entity_id: sensor.train25_motor_duty
+        below: 0.5
+        for: "00:10:00"
+      # The train stopped itself: battery empty (stop code 6, 19.8 V). At once: on 25 Dec 2026 it took only 12 minutes from there
+      # until the battery's own board switched everything off.
+      - trigger: numeric_state
+        id: empty
+        entity_id: sensor.train25_stop_code
+        above: 5.5
+        below: 6.5
+    conditions:
+      # Not charging: also when the plug doesn't answer (pulled out of the wall)
+      - condition: template
+        value_template: "{{ not is_state('switch.train_charger', 'on') and not is_state('binary_sensor.train25_on_charger', 'on') }}"
+      - condition: template
+        value_template: >-
+          {{ trigger.id == 'empty' or states('sensor.train25_motor_duty') | float(0) < 0.5
+             and (now() - states.sensor.train25_motor_duty.last_changed).total_seconds() >= 295 }}
+      - condition: template
+        value_template: >-
+          {% set v = states('sensor.train25_pack_voltage') %}
+          {% set t = states('sensor.train25_pack_temperature') | float(99) %}
+          {{ trigger.id == 'empty' or v | is_number and v | float < 22.0
+             and not (is_state('input_boolean.train25_keep_ready', 'on') and t < 43) }}
+    actions:
+      - action: persistent_notification.create
+        data:
+          notification_id: train25_low_battery
+          title: "Train 25 — Battery Low, Not Charging"
+          message: >-
+            {{ now().strftime('%B %-d, %-I:%M %p') }} — Train 25 is switched on and its battery is down to
+            {{ states('sensor.train25_pack_voltage') | float(0) | round(1) }} V.
+            Plug in the charger cable and switch Train Charger on, or switch the train off with its main switch
+            ([Trains dashboard](/dashboard-trains/train-25)).
+    mode: single

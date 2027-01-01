@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Locomotive lamps on the hand-wired lamp board, straight on two XIAO pins. Used with loco-common.yaml.
+# ============================================
+
+# ---------- Headlight and cab light ----------
+# Each is one Cree C513A warm-white LED, driven straight from a XIAO pin: LED + to the 5 V supply, LED - through a 220 ohm resistor to the pin (headlight D0, cab light D3; #25's headlight has 100 ohm in parallel, about 19 mA; 220 alone gives about 8 mA at
+# full brightness). The pin goes LOW to light it (so "inverted"). When the pin is high (3.3 V) the LED sees only 1.7 V, well
+# under the ~2.5 V a white LED needs to glow, so it is dark.
+# Dimmable: Home Assistant's "Headlight" and "Cab light" lights are on the BRAIN and reach this board by radio as a level
+# 0-255. PWM at 20 kHz: above hearing. D1 stays free for a smoke unit later (needs a MOSFET: far more current than a pin).
+output:
+  - platform: ledc
+    id: headlight_out
+    pin:
+      number: ${pin_headlight}  # D0
+      inverted: true            # low = lit
+    frequency: 20kHz
+  - platform: ledc
+    id: cab_light_out
+    pin:
+      number: ${pin_cab}        # D3
+      inverted: true            # low = lit
+    frequency: 20kHz

@@ -1,0 +1,13 @@
+(footprint "WirePads_TH_1x04_P5.5mm_D1mm"
+  (version 20241229) (generator "pcbnew") (generator_version "9.0")
+  (layer "F.Cu")
+  (descr "4 plated wire holes, 1 mm drill, 2.8 mm pads, 5.5 mm pitch, for 24 AWG stranded wire")
+  (property "Reference" "REF**" (at 0 -2.6 0) (layer "F.SilkS") (effects (font (size 1 1) (thickness 0.15))))
+  (property "Value" "WirePads_TH_1x04_P5.5mm_D1mm" (at 0 2.6 0) (layer "F.Fab") (effects (font (size 1 1) (thickness 0.15))))
+  (attr through_hole)
+  (fp_rect (start -1.65 -1.65) (end 18.15 1.65) (stroke (width 0.05) (type solid)) (fill none) (layer "F.CrtYd"))
+  (pad "1" thru_hole rect (at 0 0) (size 2.8 2.8) (drill 1) (layers "*.Cu" "*.Mask"))
+  (pad "2" thru_hole circle (at 5.5 0) (size 2.8 2.8) (drill 1) (layers "*.Cu" "*.Mask"))
+  (pad "3" thru_hole circle (at 11 0) (size 2.8 2.8) (drill 1) (layers "*.Cu" "*.Mask"))
+  (pad "4" thru_hole circle (at 16.5 0) (size 2.8 2.8) (drill 1) (layers "*.Cu" "*.Mask"))
+)

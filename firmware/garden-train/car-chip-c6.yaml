@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Verstreubulator
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ============================================
+# GARDEN TRAIN: Car board chip, XIAO ESP32-C6 (the standard one)
+# The fallback is a XIAO ESP32-S3 on the same board, with the same D-pins. Pin tables: Seeed wiki
+# xiao_esp32c6_getting_started / xiao_esp32s3_getting_started.
+# ============================================
+
+substitutions:
+  pin_carline: GPIO0   # D0 car-line sense, ADC
+  pin_strip: GPIO1     # D1 plain strip PWM -> Q1
+  pin_addr: GPIO2      # D2 addressable strip data -> U5
+  addr_strapping: "false"
+  pin_sda: GPIO22      # D4
+  pin_scl: GPIO23      # D5
+  pin_tx: GPIO16       # D6 spare TX (boot log)
+  pin_rx: GPIO17       # D7 <- reader D0
+  gpio_tir: "19"       # D8 <- reader TIR (own interrupt in car_logic.h)
+  gpio_boot: "9"       # the XIAO's BOOT button (internal)
+  pin_led: GPIO15      # XIAO user LED (internal), lights on LOW
+  led_strapping: "true"   # GPIO15 is a C6 strapping pin, only read at reset
+  # Antenna: ALWAYS_OFF = built-in ceramic (standard); ALWAYS_ON = the plug-in (u.FL) antenna. Per car:
+  #   esphome -s c6_antenna ALWAYS_ON run train25-bfcc588-boxcar.yaml
+  c6_antenna: ALWAYS_OFF
+
+esp32:
+  board: seeed_xiao_esp32c6
+  framework:
+    type: esp-idf
+
+switch:
+  # The XIAO ESP32-C6's antenna switch (pins inside the module), set before the radio starts:
+  # GPIO3 LOW = switch powered; GPIO14 LOW = built-in ceramic antenna, HIGH = u.FL (${c6_antenna}).
+  - platform: gpio
+    pin: GPIO3
+    id: ant_rf_enable
+    internal: true
+    restore_mode: ALWAYS_OFF
+  - platform: gpio
+    pin: GPIO14
+    id: ant_select_external
+    internal: true
+    restore_mode: ${c6_antenna}
