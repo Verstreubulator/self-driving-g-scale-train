@@ -180,6 +180,7 @@ template:
           {% if is_state('binary_sensor.train25_charging', 'on') %}Charging
           {% elif is_state('switch.train_charger', 'on') %}Charger on, starting
           {% elif is_state('input_boolean.train25_charge_fault', 'on') %}Fault: {{ states('input_text.train25_charge_last_stop') }}
+          {% elif is_state('input_boolean.train25_keep_ready', 'off') and is_state('input_boolean.train25_look_for_cable', 'on') %}Keep Ready off, looks for the cable from 24.0 V
           {% elif is_state('input_boolean.train25_keep_ready', 'off') %}Keep Ready off
           {% elif not online %}Waiting: train is off or out of reach
           {% elif v | float(0) < 18.0 %}Waiting: battery below 18 V, check it first
@@ -300,7 +301,7 @@ automation:
         id: no_current
         value_template: >-
           {{ is_state('switch.train_charger', 'on')
-             and states('sensor.train25_pack_current') | float(0) > -0.05 }}
+             and states('sensor.train25_pack_current') | float(-1) > -0.05 }}   {# train off = no reading, not "no current" #}
         for: "00:02:00"
       - trigger: template
         id: unplugged
@@ -543,6 +544,8 @@ automation:
           - action: switch.turn_off            # once more: perhaps only the plug's report was wrong
             continue_on_error: true
             target: { entity_id: switch.train_charger }
+          - action: input_boolean.turn_on      # so the note goes away when the plug is off again
+            target: { entity_id: input_boolean.train25_charger_stuck }
           - action: persistent_notification.create
             data:
               notification_id: train25_charger_stuck
@@ -562,6 +565,7 @@ automation:
     triggers:
       - trigger: state
         entity_id: switch.train25_run
+        from: "off"                            # not "unavailable": a train coming back on the air is nobody pressing Run (1 Jan 2027)
         to: "on"
     conditions:
       - condition: or
@@ -764,12 +768,26 @@ automation:
                     {{ why_not | trim if why_not | trim else 'the charger plug or the lights did not obey' }}.
                     Look at the train. If the cable is out, press the same button again within 2 minutes.
         default:
-          - action: input_text.set_value
-            target: { entity_id: input_text.train25_charge_last_stop }
-            data:
-              value: "{{ now().strftime('%b %-d %-I:%M %p') }}: cable out, Keep Ready off for driving"
+          - if:                                # locked because the cable was forgotten: this check has just explained it
+              - condition: template
+                value_template: "{{ 'no charge current' in states('input_text.train25_charge_last_stop') }}"
+            then:
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.train25_charge_fault }
+          - if:                                # any other lock keeps its reason
+              - condition: state
+                entity_id: input_boolean.train25_charge_fault
+                state: "off"
+            then:
+              - action: input_text.set_value
+                target: { entity_id: input_text.train25_charge_last_stop }
+                data:
+                  value: "{{ now().strftime('%b %-d %-I:%M %p') }}: cable out, Keep Ready off for driving"
           - action: switch.turn_off
             target: { entity_id: switch.train_charger }
+          - wait_template: "{{ not is_state('switch.train_charger', 'on') }}"   # else the stop rule writes its own reason over this one
+            timeout: "00:00:03"
+            continue_on_timeout: true
           - action: input_boolean.turn_off
             target: { entity_id: [input_boolean.train25_keep_ready, input_boolean.train25_cable_maybe_in] }
           - action: input_boolean.turn_on
@@ -798,6 +816,7 @@ automation:
     triggers:
       - trigger: state
         entity_id: switch.train25_run
+        from: "off"
         to: "on"
     conditions:
       - condition: state
@@ -893,10 +912,15 @@ automation:
         target: { entity_id: input_boolean.train25_keep_ready }
       - action: input_boolean.turn_on
         target: { entity_id: input_boolean.train25_look_for_cable }
-      - action: input_text.set_value
-        target: { entity_id: input_text.train25_charge_last_stop }
-        data:
-          value: "{{ now().strftime('%b %-d %-I:%M %p') }}: train off for 20 minutes, Keep Ready off"
+      - if:                                    # a locked charger keeps its reason
+          - condition: state
+            entity_id: input_boolean.train25_charge_fault
+            state: "off"
+        then:
+          - action: input_text.set_value
+            target: { entity_id: input_text.train25_charge_last_stop }
+            data:
+              value: "{{ now().strftime('%b %-d %-I:%M %p') }}: train off for 20 minutes, Keep Ready off"
     mode: single
 
   # ---------------------------------------------------------------------------
@@ -1113,7 +1137,7 @@ automation:
           notification_id: train25_low_battery
           title: "Train 25 — Battery Low, Not Charging"
           message: >-
-            {{ now().strftime('%B %-d, %-I:%M %p') }} — Train 25 is switched on and its battery is down to
+            {{ now().strftime('%B %-d, %-I:%M %p') }} — Train 25 was switched on and its battery was down to
             {{ states('sensor.train25_pack_voltage') | float(0) | round(1) }} V.
             Plug in the charger cable and switch Train Charger on, or switch the train off with its main switch
             ([Trains dashboard](/dashboard-trains/train-25)).

@@ -25,3 +25,6 @@ jobs:
         run: |
           cp secrets.example.yaml secrets.yaml
           for f in train25*.yaml; do echo "== $f"; esphome -q config "$f" > /dev/null; done
+      - name: Compile the brain, a car with a reader and the locomotive
+        working-directory: firmware
+        run: for f in train25.yaml train25-bfcc588-boxcar-rfid.yaml train25-brgs25-loco.yaml; do esphome -q compile "$f"; done

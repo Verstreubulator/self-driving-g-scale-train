@@ -304,6 +304,13 @@ class Brain {
   void set_turn_slip(float pct) { hold_speed_.set_turn_slip(pct); }
   float motor_heat() const { return hold_speed_.heat(); }
   void set_track_speed(float fps) { track_fps_ = clamp_(fps, 0, 5); }  // wanted speed with cruise control on; 0 = the Throttle's
+  // For the moment cruise control or the track speed is switched off: the Throttle that keeps the present speed, or, standing, the
+  // speed the train would have had. 0 = leave the Throttle alone. Parked, a Throttle left at 100 % meant full speed at the next Run (1 Jan 2027)
+  float throttle_instead() const {
+    if (in_reverse() || demo_active()) return 0;
+    if (duty_ > 0) return duty_;
+    return cruise_on_ && track_fps_ > 0 && derail_ready_() ? at_least_(pct_for_(track_fps_)) : 0;
+  }
   float motor_fps() const { return duty_ > 0 ? hold_speed_.fps() : 0; }  // speed now, by the motor
   float motor_scale() const { return hold_speed_.scale(); }
   void set_turn_boost(float pct) { adaptive_.set_boost(pct); }
@@ -397,11 +404,11 @@ class Brain {
   }
   // From the "Headlight" and "Cab light" lights (0-1, Home Assistant's gamma already applied, like "Car lamps").
   void set_headlight(float level) {
-    headlight_ = (uint8_t) (clamp_(level, 0, 1) * 255);
+    headlight_ = lamp_level_(level);
     loco_changed_();
   }
   void set_cab_light(float level) {
-    cab_light_ = (uint8_t) (clamp_(level, 0, 1) * 255);
+    cab_light_ = lamp_level_(level);
     loco_changed_();
   }
   // Heard within 6 s (the same rule as a car)
@@ -608,11 +615,16 @@ class Brain {
       pair_note_ = "Update refused: no car " + std::to_string(place) + " (" + std::to_string(roster_.count) + " paired)";
       return;
     }
+    if (!heard_(place - 1)) {
+      pair_note_ = "Update refused: car " + std::to_string(place) + " does not answer";
+      return;
+    }
     const uint8_t *mac = roster_.mac[place - 1];
     Update m{};
     fill_header(m.h, MSG_UPDATE);
     send_(mac, reinterpret_cast<uint8_t *>(&m), sizeof(m), true);
     pair_note_ = "car " + std::to_string(place) + " (" + mac_str(mac) + ") told to turn Wi-Fi on for 10 min";
+    update_note_ms_ = esphome::millis();
     ESP_LOGI(BRAIN_TAG, "UPDATE: car %d %s told to turn its Wi-Fi on", place, mac_str(mac).c_str());
   }
   // The same for the locomotive board, which is not in the roster.
@@ -629,6 +641,7 @@ class Brain {
     fill_header(m.h, MSG_UPDATE);
     send_(loco_mac_, reinterpret_cast<uint8_t *>(&m), sizeof(m), true);
     pair_note_ = "loco board told to turn Wi-Fi on for 10 min";
+    update_note_ms_ = esphome::millis();
     ESP_LOGI(BRAIN_TAG, "UPDATE: loco board told to turn its Wi-Fi on");
   }
   void forget_cars() {
@@ -657,11 +670,13 @@ class Brain {
   }
 
   // ---- lights (from the HA light entities) ----
-  void set_lamps(float level) { lamps_ = (uint8_t) (clamp_(level, 0, 1) * 255); bump_lights_(); }
+  // Never dark above 0: the 2.8 curve made 5 and 10 % of a slider less than 1 of 255 (1 Jan 2027)
+  static uint8_t lamp_level_(float v) { return v <= 0 ? 0 : (uint8_t) std::max(1L, lroundf(clamp_(v, 0, 1) * 255)); }
+  void set_lamps(float level) { lamps_ = lamp_level_(level); bump_lights_(); }
   void set_end_lights(bool on) { end_lights_ = on; bump_lights_(); }
   // The end lights' brightness, 0-1 on the same scale as a Home Assistant slider (the 2.8 curve is applied here)
   void set_end_level(float level) {
-    end_level_ = (uint8_t) (powf(clamp_(level, 0, 1), 2.8f) * 255);
+    end_level_ = lamp_level_(powf(clamp_(level, 0, 1), 2.8f));
     bump_lights_();
   }
   // On: the reader cars dim like the others. Off: only fully on or off, in case dimming disturbs the tag readers.
@@ -873,7 +888,7 @@ class Brain {
       }
     }
     if (!moving) started_moving_ms_ = now;
-    if (require_tags_ && moving && run_ && leading_idx_() >= 0) {  // Run off = it is stopping anyway; at 20 % this was a false stop (30 Dec 2026)
+    if (require_tags_ && moving && wants && leading_idx_() >= 0) {  // Run off or Throttle 0 = it is stopping anyway; at 20 % this was a false stop (30 Dec 2026)
       uint32_t since = std::min(age_(now, last_lead_tag_ms_), age_(now, started_moving_ms_));
       // Slow driving takes longer from card to card than the time that is set: then the track and the speed decide.
       // Holding a speed: the speed asked for decides, not the volts. Downhill at 20 % they fell below what counts as standing
@@ -1067,10 +1082,11 @@ class Brain {
     }
     return s.size() > 250 ? s.substr(0, 250) : s;
   }
-  float lowest_carline_v() const {
+  bool heard_(uint8_t i) const { return cars_[i].last_heard_ms != 0 && esphome::millis() - cars_[i].last_heard_ms < 6000; }
+  float lowest_carline_v() const {  // a silent car's last value doesn't count, here and below
     float v = NAN;
     for (uint8_t i = 0; i < roster_.count; i++)
-      if (cars_[i].carline_mv > 0 && (std::isnan(v) || cars_[i].carline_mv / 1000.0f < v)) v = cars_[i].carline_mv / 1000.0f;
+      if (heard_(i) && cars_[i].carline_mv > 0 && (std::isnan(v) || cars_[i].carline_mv / 1000.0f < v)) v = cars_[i].carline_mv / 1000.0f;
     return v;
   }
   // One car's own readings, by its name in car_names (never by position: pairing order may differ).
@@ -1086,7 +1102,7 @@ class Brain {
   float highest_car_lights_ma() const {
     float v = NAN;
     for (uint8_t i = 0; i < roster_.count; i++)
-      if (std::isnan(v) || cars_[i].lights_ma > v) v = cars_[i].lights_ma;
+      if (heard_(i) && (std::isnan(v) || cars_[i].lights_ma > v)) v = cars_[i].lights_ma;
     return v;
   }
   float lights_limit_pct() const { return lights_scale_ * 100.0f; }
@@ -1120,7 +1136,8 @@ class Brain {
       snprintf(b, sizeof(b), " | PAIRING (%u s left)", (unsigned) ((pair_until_ms_ - esphome::millis()) / 1000));
       s += b;
     }
-    if (!pair_note_.empty()) s += " | " + pair_note_;
+    bool old = pair_note_.find("for 10 min") != std::string::npos && esphome::millis() - update_note_ms_ > 600000;
+    if (!pair_note_.empty() && !old) s += " | " + pair_note_;
     return s.size() > 250 ? s.substr(0, 250) : s;
   }
   bool pairing() const { return pair_mode_ != PAIR_NONE && (int32_t) (pair_until_ms_ - esphome::millis()) > 0; }
@@ -1319,7 +1336,8 @@ class Brain {
       if (derail_on_) latch_("too slow between the cards (derailed?)", QUICK, STOP_LAP_SLOW);
     }
     // After a gap in the radio an older card can arrive last: it must not move the train back
-    bool older = leading && last_lead_seen_ms_ != 0 && (int32_t) (seen_ms - last_lead_seen_ms_) < 0;
+    // (only soon after the last report: after 24.8 days of standing the clock's difference turns negative, and no card would count)
+    bool older = leading && last_lead_seen_ms_ != 0 && now - last_lead_tag_ms_ < 15000 && (int32_t) (seen_ms - last_lead_seen_ms_) < 0;
     if (leading && !older && duty_ > 0.0f && !reverse_ && !latched_ && derail_ready_()) {
       int i = derail_.place(tag), was = derail_.place(last_lead_tag_);
       float ft = i >= 0 && was >= 0 ? derail_.distance(was, i) : 0.0f;
@@ -1340,9 +1358,10 @@ class Brain {
       // A late resend carries an older time: never a negative (wrapped) interval
       if (tag != last_lead_tag_ && last_lead_seen_ms_ != 0 && (int32_t) (seen_ms - last_lead_seen_ms_) > 0)
         lead_interval_s_ = (seen_ms - last_lead_seen_ms_) / 1000.0f;
+      bool again = tag == last_lead_tag_;  // the card it stands on, read once more when it starts
       if (!older) last_lead_tag_ = tag, last_lead_seen_ms_ = seen_ms;
       last_lead_tag_ms_ = now;
-      if (tag == station_.stop_card(StationStop::CHARGING)) {  // a whole lap without stopping, from charging point to charging point
+      if (!again && tag == station_.stop_card(StationStop::CHARGING)) {  // a whole lap without stopping, from charging point to charging point
         if (lap_from_ms_ != 0) lap_s_ = (seen_ms - lap_from_ms_) / 1000.0f;
         lap_from_ms_ = duty_ > 0 ? seen_ms : 0;
       }
@@ -1421,15 +1440,15 @@ class Brain {
     float k = lights_scale_;  // the battery current limit dims every car the same
     bool last = idx == rear_idx_();
     // READER cars (front and last) can be kept fully on or fully off: the lamp chip's 1 kHz dimming can reach the tag
-    // reader's supply. Half or more = on; the current limit's dimming turns them off below 50 %.
+    // reader's supply. Any level = fully on; the current limit's dimming turns them off below 50 %.
     bool reader = idx == 0 || last;
     bool no_dim = reader && !dim_readers_;  // "Dim reader cars" switched off
-    uint8_t lamp = (uint8_t) (lamps_ * k);
-    if (no_dim) lamp = lamps_ * k >= 127.5f ? 255 : 0;
+    uint8_t lamp = lamp_level_(lamps_ / 255.0f * k);
+    if (no_dim) lamp = lamps_ > 0 && k >= 0.5f ? 255 : 0;
     for (int ch = 0; ch < 16; ch++) l.lamp[ch] = lamp;
     if (last) {  // J2 outputs 0 and 1 = left and right end lights, at their own level
-      uint8_t end = end_lights_ ? (uint8_t) (end_level_ * k) : 0;
-      if (no_dim) end = end_lights_ && k >= 0.5f ? 255 : 0;
+      uint8_t end = end_lights_ ? lamp_level_(end_level_ / 255.0f * k) : 0;
+      if (no_dim) end = end > 0 && k >= 0.5f ? 255 : 0;
       l.lamp[0] = l.lamp[1] = end;
     }
     l.no_pwm = no_dim ? 1 : 0;
@@ -1669,6 +1688,7 @@ class Brain {
   uint8_t names_n_{0};
   bool known_bad_{false}, auto_pair_{false};
   std::string pair_note_;
+  uint32_t update_note_ms_{0};  // "told to turn Wi-Fi on for 10 min" is shown for 10 min
   uint32_t tags_rx_{0}, dup_rx_{0}, send_fails_{0};
   uint32_t last_lead_tag_{0}, last_lead_seen_ms_{0}, last_lead_tag_ms_{0};
   float lead_interval_s_{NAN}, lap_s_{NAN};

@@ -114,11 +114,12 @@ static int run(const char *file, int seed, float inches, bool show) {
   printf("%d cards, %d alarms; ratios:", cards, alarms);
   for (auto &h : hist) printf(" %.2f:%d", h.first / 20.0, h.second);
   puts("");
-  return 0;
+  return hit * 100 + (alarms - hit);
 }
+// Fails when the unchanged day doesn't give exactly the two real derailments, or when card positions up to 2 in off spoil it
 int main(int c, char **a) {
   const char *file = c > 1 ? a[1] : "day-26dec.csv";
-  run(file, 0, 0, true);
+  int bad = run(file, 0, 0, true) != 200;
   for (float in : {1.0f, 2.0f, 3.0f, 4.0f, 6.0f}) {
     int both = 0, fa = 0, runs = 0;
     for (int k = 1; k <= 60; k++) {
@@ -128,5 +129,8 @@ int main(int c, char **a) {
       runs++;
     }
     printf("cards up to %.0f in off: %d runs, both derailments found %d, false alarms %d\n", in, runs, both, fa);
+    if (in <= 2) bad += both != runs || fa != 0;
   }
+  printf("%d failed\n", bad);
+  return bad;
 }

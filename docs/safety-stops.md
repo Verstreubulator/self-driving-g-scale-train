@@ -15,7 +15,7 @@ The brain decides all of these by itself. "Status" gives the reason in words, `s
 | 10 | Firmware update started | | QUICK; if the update blocks the loop, the dead-man timer takes the power off | every update, standing |
 | 11 | Over-current alert couldn't be armed | | NORMAL | |
 | 12 | Derailed: too slow, or pulls too hard | [details](control.md#derailment-detection-derail_watchh) | QUICK | real derailments (too slow); simulation (pull) |
-| 13 | Derailed: cards missing | both readers, two in a row | QUICK | one real derailment |
+| 13 | Derailed: cards missing | neither reader has seen a card for about 10 ft | QUICK | one real derailment |
 | 20 | Program stuck | 200 ms | HARD | by accident, two false alarms on December 28 |
 | 21 | Motor driver fault | FLT pin, interrupt | HARD | **never tried** |
 | 22 | Over-current | > 2.0 A supply for 0.3 s, hardware alert of INA260 #2 | HARD | **never tried** |
@@ -38,7 +38,7 @@ A silent paired car, a missing sensor, a lost Home Assistant or an alert that ca
 
 ## Layers
 
-1. **Hardware:** fuse, the pack's protection board, polyfuse for the train line, current limit of the driver, pull-downs on PWM and SLP (the motor is off while the ESP32 boots).
+1. **Hardware:** fuse, the pack's protection board, polyfuse for the train line, current limit of the driver, pull-down on PWM (R4): while the ESP32 boots, the driver is awake but gets 0 % and brakes.
 2. **Dead-man:** an `esp_timer`, independent of the main loop. If the loop hasn't run for 200 ms, it pulls SLP low by itself.
 3. **Interrupts:** driver fault and stop magnet.
 4. **The 20 ms loop:** everything else.

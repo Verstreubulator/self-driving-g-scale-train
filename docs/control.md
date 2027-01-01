@@ -106,7 +106,7 @@ flowchart TD
   A -->|"slow-down card missed, or early card<br/>missed and still above 72 %"| L["one more lap, once"]
   L --> A
   S -->|target card| B["BRAKING<br/>74 %/s to zero"]
-  S -->|"target card missed"| T["creeps on for about 20 s,<br/>then stops"]
+  S -->|"target card missed"| T["stops 22 s after the slow-down card<br/>(30 % crawl; 16 s at 36 %)"]
   B --> D["AT_POINT"]
 ```
 

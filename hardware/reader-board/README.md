@@ -12,7 +12,7 @@
 
 The supply filter is split between two boards: RF1 (1 Ω) and L1 (22 µH) on the Car board, then the cable, then R5 (1 Ω), C1 (47 µF) and C2 (1 µF) right at the reader. In my first tests, capacitors at the reader made a big difference. At the other end of the cable they do not do the job.
 
-Calculated, not measured: the filter is overdamped (Q about 0.4 to 0.5), its corner is near 6 kHz, and it attenuates about 50 dB at 125 kHz. Without R5 the supply could overshoot above the reader's 5.5 V limit when it is plugged in live.
+Calculated, not measured, with about 30 µF left of C1 at 5 V: the filter is overdamped (Q about 0.4 to 0.5), its corner is near 6 kHz, and it attenuates about 50 dB at 125 kHz. Without R5 the supply could overshoot above the reader's 5.5 V limit when it is plugged in live.
 
 The ID-12LA runs at 5 V for the most range. FS is tied to ground, so it sends ASCII at 9600 baud on D0. TIR goes high while a card is in range. Both signals leave as 0 to 5 V; the dividers are on the Car board, so **don't add another one here**.
 

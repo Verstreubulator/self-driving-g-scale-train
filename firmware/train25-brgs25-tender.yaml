@@ -12,7 +12,7 @@ substitutions:
   friendly_name: Train25 BRGS25 Tender
   addressable_leds: "1"         # no colour strip; 1 = the smallest ESPHome accepts
   lights_budget_ma: "450"       # the 5 V supply's 0.6 A minus about 0.15 A for the electronics
-  strip_full_ma: "390"          # not used here (no strip)
+  strip_full_ma: "0"            # no strip: nothing to count
   lamps_fitted: "0x0003"        # lamp outputs 0 (front) and 1 (rear), one warm white LED each
 
 packages:

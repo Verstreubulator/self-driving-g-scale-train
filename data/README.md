@@ -13,7 +13,8 @@ Laps without cruise control, averages per setting. 100 % = 15.84 V.
 | `lap_s_fastest`, `lap_s_average`, `lap_s_slowest` | Seconds per lap |
 | `fps_highest`, `fps_average`, `fps_lowest` | Feet per second |
 | `fps_turns`, `fps_straights`, `fps_south_turn`, ... | Feet per second in each part of the oval. The east straight runs downhill, the west one uphill |
-| `motor_w`, `motor_w_min`, `motor_w_max`, `motor_a` | Motor driver input, watts, and amps at the motor |
+| `motor_w`, `motor_w_min`, `motor_w_max` | Motor driver input, watts |
+| `motor_a` | Amps at the motor, calculated: (`motor_w` − 0.43 W for the driver itself) ÷ `motor_v` |
 | `battery_w`, `battery_mwh_per_lap`, `motor_mwh_per_lap` | Energy |
 | `lap_card_missed` | How often the card that times the laps was missed |
 

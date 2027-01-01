@@ -32,7 +32,7 @@ More substitutions with their defaults are at the top of [`brain-common.yaml`](.
 | `chip:` line | `car-chip-c6.yaml` or `car-chip-s3.yaml` |
 | `lamps_fitted` | Bit mask of the used lamp outputs, for the current budget |
 | `strip_full_ma`, `lights_budget_ma` | In `garden-train-car-wifi.yaml`: what your strip draws at 100 %, and the limit per car. The tender has its own values in its file |
-| `strip_max_duty` | In `car-common.yaml`: plain strips never get more than 70 % |
+| `strip_max_duty` | In `car-common.yaml`: plain strips never get more than 70 %. Exception: with "Dim reader cars" off, the strips of the first and the last car run at 100 % |
 | `brain_mac` | Only in the locomotive's file |
 
 ## On the dashboard

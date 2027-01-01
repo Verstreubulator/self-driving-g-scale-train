@@ -29,7 +29,7 @@ views:
       - condition: template
         value_template: '{{ ''NOT CONNECTED'' in states(''sensor.train25_cars_connected'') or is_state(''binary_sensor.train25_loco_connected'', ''off'') }}'
     - type: markdown
-      content: ⏳ **Checking that the charging cable is out.** The train starts by itself in up to 25 seconds. Press Stop to cancel.
+      content: ⏳ **Checking that the charging cable is out.** The train starts by itself in about half a minute. Press Stop to cancel.
       grid_options:
         columns: full
       visibility:
@@ -606,15 +606,15 @@ views:
 
         **Track Position** is the last card the front reader has read. There are 12 cards, three in each part of the track: Start, Middle and End. In driving order: South Turn, East Straight, North Turn, West Straight. The Maintenance Point is the start of the south turn, the Charging Point the start of the north turn.
 
-        **Cruise Control** holds a real speed all the way around the track: set feet per second under **Track Speed**, and the voltage goes wherever it has to, uphill, downhill and in the turns. The motor itself is the speedometer, eight times a second, and the track cards correct it. If the motor suddenly has to pull much harder than usual, the train stops, because something has probably derailed. It works going forward only. Track Speed 0 means the speed that the normal Speed setting stands for. A Track Speed below the Lowest Speed is raised to it. With Cruise Control off, **Speed** gives the motor one steady voltage. If you switch it off while the train drives, the train keeps the speed it has. Speed 0 always stops the train.
+        **Cruise Control** holds a real speed all the way around the track: set feet per second under **Track Speed**, and the voltage goes wherever it has to, uphill, downhill and in the turns. The motor itself is the speedometer, eight times a second, and the track cards correct it. If the motor suddenly has to pull much harder than usual, the train stops, because something has probably derailed. It works going forward only. Track Speed 0 doesn't stop the train: it means the speed that the normal Speed setting stands for. A Track Speed below the Lowest Speed is raised to it. With Cruise Control off, **Speed** gives the motor one steady voltage. If you switch it off, the train keeps the speed it has or had. Speed 0 always stops the train.
 
         **Odometer** counts every mile the train has driven, by the track cards, and **Driving Hours** all the time its motor was on. Both are kept in the train itself. Bachmann asks for light lubrication after every 24 hours of driving.
 
         **Reverse:** use it only with care and with someone next to the track, because backing up can derail the train. It never goes faster than 30% in reverse. A partly derailed train can roll on for a long way, so look at the wheels after every reverse run.
 
-        **Run** starts the train at your settings. If the charging cable may still be in, Home Assistant checks that first, which takes up to 25 seconds; with the cable in, the train stays where it is and a notification says so.
+        **Run** starts the train at your settings. Home Assistant checks first that the charging cable is out, which takes about half a minute; with the cable in, the train stays where it is and a notification says so. Below 41 °F it can't check: then look at the cable yourself and press Run again within 2 minutes.
 
-        **Demo** drives {{ states('number.train25_demo_first_laps') | int(0) }} laps at {{ states('number.train25_demo_first_speed') | int(0) }}% and {{ states('number.train25_demo_second_laps') | int(0) }} laps at {{ states('number.train25_demo_second_speed') | int(0) }}%, then stops at the charging point. It uses its own speeds and your lights setting, and it needs Forward. It locks the train if a lap takes much too long or two cards in a row are missed, because then something has probably derailed.
+        **Demo** drives {{ states('number.train25_demo_first_laps') | int(0) }} laps at {{ states('number.train25_demo_first_speed') | int(0) }}% and {{ states('number.train25_demo_second_laps') | int(0) }} laps at {{ states('number.train25_demo_second_speed') | int(0) }}%, then stops at the charging point. It uses its own speeds and your lights setting, and it needs Forward. It locks the train if it gets much too slow between two cards or no card is read for about half a lap, because then something has probably derailed.
 
         **Stop** slows the train down gently and stops it where it is. It also ends a demo, and cancels a start that is still waiting for the cable check.
 
@@ -632,7 +632,7 @@ views:
 
         **Locomotive and cars** are listed as they stand in the train, from the locomotive to the caboose. The locomotive shows the temperature and humidity inside its shell. Each car with electronics measures its own voltage; it reads a little below the battery. The power comes from the battery car and goes both ways from there. A voltage that is much lower than in the car next to it points to a poor connector between them. The lights current is worked out by the car from its light settings, not measured, so a dead lamp doesn't show.
 
-        **While the train is switched off,** only the charging status, the history and these texts show.
+        **While the train is switched off,** the driving controls and readings are hidden.
       grid_options:
         columns: full
 - title: Maintenance
@@ -1488,7 +1488,7 @@ views:
 
         **Lowest Speed** is the slowest that Run and the demo drive: a lower Speed setting is raised to it. Starting, stopping, the crawl before a stopping place and reverse may go below it. 0 switches it off.
 
-        **Highest Speed** limits Run and the demo, whatever speed they ask for. 100% is 15.8 volts at the motor, however full the battery is, and about 2.5 feet per second on the level. That is as fast as the card readers can follow: at 100% each misses a card now and then, and the other reader catches it. Up to about 60% they missed none, and up to 80% about 1 in 1,000. **Starting Rate** and **Stopping Rate** are how quickly the speed changes, in percent per second: a stop from full speed takes {{ (states('number.train25_max_throttle') | float(0) / [states('number.train25_deceleration') | float(1), 1] | max) | round(0) | int }} seconds now. Lower is gentler. High rates can derail or uncouple cars.
+        **Highest Speed** limits Run and the demo, whatever speed they ask for. It can't go below the Lowest Speed; only 0 keeps the train standing. 100% is 15.8 volts at the motor, however full the battery is (Cruise Control may add up to 2 volts where the train needs them), and about 2.5 feet per second on the level. That is as fast as the card readers can follow: at 100% each misses a card now and then, and the other reader catches it. Up to about 60% they missed none, and up to 80% about 1 in 1,000. **Starting Rate** and **Stopping Rate** are how quickly the speed changes, in percent per second: a stop from full speed takes {{ (states('number.train25_max_throttle') | float(0) / [states('number.train25_deceleration') | float(1), 1] | max) | round(0) | int }} seconds now. Lower is gentler. High rates can derail or uncouple cars.
 
         **Cruise Control:** two things the motor can't notice by itself, so the train makes up for them. **Slower in Turns** is how much slower the train is in the tight turns than its wheels say, in percent for each foot per second. **Slower When Cold** is how much slower it is with a cold motor than with a warm one, in percent. 0 switches each off. Both were measured for this locomotive.
 

@@ -4,7 +4,7 @@
 CXX ?= g++
 CXXFLAGS ?= -std=c++20 -O2 -w
 INC := -Istub -I../../firmware/garden-train
-TESTS := test_station test_demo test_cruise test_derail_replay test_faults test_speed_hold
+TESTS := test_station test_demo test_cruise test_derail_replay test_faults test_audit test_speed_hold
 B := build
 
 all: $(TESTS) sim_brain

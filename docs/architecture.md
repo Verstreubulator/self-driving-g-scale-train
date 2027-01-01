@@ -77,7 +77,7 @@ The logic headers that matter most (`speed_hold.h`, `derail_watch.h`, `station_s
 | Motor voltage and current (INA260 #2, average of 64 samples) | 125 ms |
 | Battery voltage and current (INA260 #1) | 1 s |
 | Motor driver fault, stop magnet | interrupt |
-| Heartbeat of every car and of the locomotive | 2 s ± 0.3 s |
+| Heartbeat of every car and of the locomotive | 2 s ± 0.3 s; a moving car with a reader: right after a card, 3 s at the latest |
 | Heartbeat from Home Assistant | 2 s, lost after 5 s |
 
 Flash writes (odometer, settings, roster) happen only while the motor driver sleeps, because a flash write blocks the loop.

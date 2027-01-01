@@ -36,7 +36,7 @@ class DerailWatch {
   static constexpr int MAX_CARDS = 128, READERS = 2;
 
   // "5660035:0,5610768:2.8,..." = card : feet from the first card, in driving order; lap_ft = the whole lap
-  // false = a typing error (or feet that don't rise, or a card beyond the lap): the whole list is not used, half a list would be worse
+  // false = a typing error (or feet that don't rise, a card twice, or a card beyond the lap): the whole list is not used, half a list would be worse
   bool set_track(const std::string &cards, float lap_ft) {
     n_ = 0;
     lap_ft_ = lap_ft;
@@ -45,7 +45,7 @@ class DerailWatch {
     float ft;
     int used;
     while (n_ < MAX_CARDS && sscanf(p, " %lu : %f %n", &card, &ft, &used) == 2) {
-      if (ft < 0 || ft >= lap_ft || (n_ > 0 && ft <= at_[n_ - 1])) break;
+      if (ft < 0 || ft >= lap_ft || (n_ > 0 && ft <= at_[n_ - 1]) || place(card) >= 0) break;
       card_[n_] = card;
       at_[n_++] = ft;
       p += used;

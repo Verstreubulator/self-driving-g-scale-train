@@ -1,6 +1,6 @@
 # Firmware
 
-ESPHome configurations for the seven boards of one train. Step by step: [installation](../docs/installation.md). Every setting: [configuration](../docs/configuration.md). What each header does: [architecture](../docs/architecture.md#firmware-structure).
+ESPHome configurations for the six boards of one train (seven files: the locomotive has two to choose from). Step by step: [installation](../docs/installation.md). Every setting: [configuration](../docs/configuration.md). What each header does: [architecture](../docs/architecture.md#firmware-structure).
 
 ```
 cp secrets.example.yaml secrets.yaml     # fill it in, never publish it

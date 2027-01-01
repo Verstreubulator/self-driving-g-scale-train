@@ -69,12 +69,12 @@ The board uses only the 14 edge pins. A XIAO ESP32-S3 has no built-in antenna, s
 
 **Left edge, top to bottom:** PACK, CHG (screw terminals), LED1 and BTN (wire holes; BTN is the right-hand pair, farther from the edge). On PACK and CHG, **minus is the upper hole and plus the lower one**. The names are printed on the back. Don't mix up PACK and CHG: the charging socket would carry the battery voltage.
 
-**Right edge:**
+**Right edge,** from top to bottom, pin 1 on top of each:
 
 | Header | Pins |
 |---|---|
-| J5, DS18B20 | 1 3V3 · 2 DQ · 3 GND |
 | J7, STOP | 1 3V3 · 2 STOP · 3 GND |
+| J5, DS18B20 | 1 3V3 · 2 DQ · 3 GND |
 | J11, I2C | 1 SDA · 2 SCL · 3 GND · 4 3V3 |
 | J12, SPARE | 1 3V3 · 2 GND · 3 D0 · 4 D6 |
 

@@ -16,7 +16,7 @@
 
 **Light strip.** Q1 (AO3400A) switches the low side of a plain 5 V strip with 23 kHz PWM. U5 (SN74AHCT125) shifts the data line for addressable LEDs to 5 V. That output works in the firmware, but I have no such strip in this train.
 
-**Reader supply.** RF1 (1 Ω) and L1 (22 µH) feed R5V, and the capacitors sit on the Reader board. RD1/RD2 (2.2 kΩ / 3.9 kΩ) and RD3/RD4 (2.2 kΩ / 8.2 kΩ) divide the reader's 5 V signals to about 3.2 V. RD4 is larger because the ID-12LA has about 3.3 kΩ inside on TIR.
+**Reader supply.** RF1 (1 Ω) and L1 (22 µH) feed R5V, and the capacitors sit on the Reader board. RD1/RD2 (2.2 kΩ / 3.9 kΩ) and RD3/RD4 (2.2 kΩ / 8.2 kΩ) divide the reader's 5 V signals to about 3.2 V (D0) and 3.0 V (TIR). RD4 is larger because the ID-12LA has about 3.3 kΩ inside on TIR.
 
 **Line voltage.** R8/R9 (100 kΩ / 10 kΩ) to D0. It is measured after D1, so it reads about 0.4 V low.
 

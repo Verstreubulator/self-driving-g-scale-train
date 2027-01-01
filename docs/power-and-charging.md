@@ -77,12 +77,13 @@ How the brain knows that it is on the charger (`charger_watch.h`): the Main boar
 | Rule | Value |
 |---|---|
 | Start | Keep Ready on, Run off, 18.0 to 24.0 V, at or above 43 °F for the last 30 minutes, below 104 °F, no fault latched |
-| Full | current below 0.10 A for 3 minutes, not in the first 10 minutes |
+| Full | current below 0.10 A for 3 minutes, not in the first 10 minutes. A battery that is already at 24.2 V or more and takes no current: "battery already full" after 2 minutes, no fault |
 | Too cold | below 41 °F, or no temperature reading, for 3 minutes: stop. Starts again after 30 minutes at 43 °F or more |
 | Fault, latched, with a notification | no charging current 2 minutes after the plug went on; above 24.75 V for 1 minute; 104 °F; 4 hours |
 | Unlock after a fault | Keep Ready off and on, or switch the plug on by hand. After "no charging current", the cable check before Run may still switch the plug on for 25 seconds |
 | Brain silent, or no new battery readings | 2 or 3 minutes: plug off. Brain silent for 20 minutes: Keep Ready off |
-| Plug doesn't obey, or doesn't answer for 5 minutes during a charge | tries again every minute, and asks you to pull the charger out of the wall. **If the plug stops answering, nothing can end the charge** |
+| Plug still on after a stop | tries again every minute |
+| Plug says off but the train still gets current, or doesn't answer for 5 minutes during a charge | one more "off", and a message that asks you to pull the charger out of the wall. **If the plug stops answering, nothing can end the charge** |
 | Low battery notification | below 22.0 V for 10 minutes, below 20.5 V for 5 minutes, motor standing, not charging; also right after the train stopped itself because of low voltage |
 | Driving | Keep Ready goes off when the train starts |
 | Plug switched by a person | On = Keep Ready on, fault cleared. Off = Keep Ready off |
@@ -132,11 +133,11 @@ Usable capacity from full to 19.8 V: 2.24 Ah of 2.6 Ah.
 | Load | Battery current | Time |
 |---|---|---|
 | Standing, everything on | 0.16 A | 13 h 40 min, measured |
-| 1.3 ft/s, 9 V at the motor | 0.50 A | about 4½ h, calculated |
-| 2.3 ft/s, 14.4 V | 0.69 A | about 3¼ h, calculated |
-| 2.5 ft/s, 16 V | 0.77 A, interpolated | a little under 3 h, calculated |
+| 1.4 ft/s, 9.5 V at the motor | 0.44 A | about 5 h, calculated |
+| 2.3 ft/s, 14.3 V | 0.63 A | about 3½ h, calculated |
+| 2.5 ft/s, 15.8 V | 0.65 A | a little under 3½ h, calculated |
 
-Lights off. Hills, lights and cold shorten this.
+The driving rows are averages of 100 laps each (`battery_w` in [the lap data](../data/README.md)) at 23 V, lights off. In a cold garage, with the battery at 51 to 53 °F, I had measured 10 to 15 % more on an earlier day. Hills and lights cost extra too.
 
 `train_battery.yaml` turns the voltage into a percentage: it adds back the voltage drop (0.38 Ω × current) and looks the result up in two measured curves, one for charging and one for discharging. The curves belong to this battery type at 48 to 60 °F.
 

@@ -467,8 +467,8 @@ switch:
     on_turn_off:
       - lambda: |-
           // Without cruise control the Throttle decides. Keep the present speed: a Throttle left at 100 % would send the train off (30 Dec 2026)
-          float now = train::Brain::get().duty();
-          if (now > 0 && !train::Brain::get().in_reverse() && !train::Brain::get().demo_active() && id(throttle).state > now + 1)
+          float now = train::Brain::get().throttle_instead();
+          if (now > 0 && id(throttle).state > now + 1)
             id(throttle).make_call().set_value(roundf(now)).perform();
       - lambda: 'train::Brain::get().set_cruise(false);'
 
@@ -488,8 +488,8 @@ number:
     on_value:
       - lambda: |-
           // Without cruise control the Throttle decides. Keep the present speed: a Throttle left at 100 % would send the train off (30 Dec 2026)
-          float now = train::Brain::get().duty();
-          if (x <= 0 && id(cruise_switch).state && now > 0 && !train::Brain::get().in_reverse() && !train::Brain::get().demo_active() && id(throttle).state > now + 1)
+          float now = train::Brain::get().throttle_instead();
+          if (x <= 0 && id(cruise_switch).state && now > 0 && id(throttle).state > now + 1)
             id(throttle).make_call().set_value(roundf(now)).perform();
       - lambda: 'train::Brain::get().set_track_speed(x);'
   - platform: template
@@ -913,6 +913,7 @@ binary_sensor:
         pullup: true             # the board has no pull-up on ALERT2; without this the pin floats
     use_interrupt: false         # a level behind a 300 ms filter: polling is enough (the brain owns the interrupts)
     name: "Motor over-current"
+    trigger_on_initial_state: true   # also when it is already on at power-up
     filters:
       - delayed_on: 300ms        # a start-up surge is not a stall
     on_state:

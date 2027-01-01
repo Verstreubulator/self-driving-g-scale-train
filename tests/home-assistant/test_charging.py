@@ -446,3 +446,54 @@ async def test_restart_with_nothing_wrong_says_nothing(sim):
 
 async def test_low_battery_with_the_plug_pulled_out_of_the_wall(sim):
     s = sim; s.cable = False; await s.setup(plug="unavailable"); await s.go(600, 10); s.v = 21.9; await s.go(1200, 10); assert s.note("train25_low_battery") == 1
+
+# ---- audit, 1 Jan 2027 ----
+SAFE = "binary_sensor.train25_safety_stop"
+def notes_removed(s):
+    gone=[]
+    from homeassistant.components import persistent_notification as pn
+    pn.async_register_callback(s.h, lambda kind, n: gone.extend(n) if "removed" in str(kind).lower() else None)
+    return gone
+def text(s, i):
+    return s.h.data["persistent_notification"][i]["message"] if i in s.h.data.get("persistent_notification",{}) else None
+
+async def test_back_on_the_air_is_not_a_start(sim):
+    """driving; train drops off HA 20 s, locks itself (Run stays on); comes back; person presses ONLY Resume"""
+    s=sim; s.cable=False; await s.setup(); s.put(B+"look_for_cable","on"); s.put(SAFE,"off"); await s.go(60)
+    s.put(RUN,"on"); await s.go(45,1); assert s.st(RUN)=="on"; s.duty=60; await s.go(60)
+    s.on=False; s.put(SAFE,"unavailable"); await s.go(20); s.on=True; s.duty=0; s.put(SAFE,"on"); s.put(LIGHTS,"off"); s.put(RUN,"on"); await s.go(8,1)
+    print("PENDING", s.st(B+"start_pending"), "RUN", s.st(RUN))
+    s.put(RUN,"off"); s.put(SAFE,"off")      # Resume: unlocks, Run off
+    await s.go(50,1); print("RUN AFTER RESUME ONLY:", s.st(RUN)); assert s.st(RUN)=="off"
+
+async def test_short_dropout_while_driving(sim):
+    s=sim; s.cable=False; await s.setup(); s.put(B+"look_for_cable","on"); s.put(SAFE,"off"); await s.go(60)
+    s.put(RUN,"on"); await s.go(45,1); s.duty=60; await s.go(60); h=[]
+    s.h.bus.async_listen("state_changed", lambda e: h.append(e.data["new_state"].state) if e.data["entity_id"]==RUN else None)
+    s.on=False; await s.go(3,1); s.on=True; s.put(LIGHTS,"off"); s.put(RUN,"on"); await s.go(4,1); s.duty=0; await s.go(50,1); print("RUN HISTORY",h); assert h==["unavailable","on"]
+
+async def test_stuck_note_goes_when_plug_is_back(sim):
+    s=sim; await s.setup(keep=True); gone=notes_removed(s); await warm(s); s.v=23.9; await s.go(900); s.relay_stuck=True; s.hand(PLUG,"unavailable"); await s.go(400); assert s.note("train25_charger_stuck")==1
+    s.relay_stuck=False; s.put(PLUG,"on"); await s.go(200); s.v=24.6; s.charge_a=-0.05; await s.go(900); assert s.st(PLUG)=="off"; await s.go(600); print("GONE",gone); assert "train25_charger_stuck" in gone
+
+async def test_charger_on_with_the_train_off(sim):
+    s=sim; await s.setup(); s.on=False; await s.go(300); s.hand(PLUG,"on"); await s.go(300); print("TEXT",s.st("input_text.train25_charge_last_stop"), text(s,"train25_charge_fault")); assert s.st(B+"charge_fault")=="off"
+
+async def test_lock_keeps_its_reason_when_train_is_off(sim):
+    s=sim; await s.setup(keep=True); await warm(s); s.v=23.9; await s.go(600); s.t=105; await s.go(20); assert s.st(B+"charge_fault")=="on"; s.on=False; await s.go(1500,10)
+    print("LAST",s.st("input_text.train25_charge_last_stop"),"| STATUS",s.st("sensor.train25_charge_status")); assert "104" in s.st("input_text.train25_charge_last_stop")
+
+async def test_forgotten_cable_then_drive_then_charge(sim):
+    """locked because the cable was forgotten; driven; parked with the cable in: it charges again"""
+    s=sim; s.v=23.9; s.cable=False; await s.setup(keep=True); await warm(s); await s.go(900); assert s.st(B+"charge_fault")=="on"
+    await press(s,60); assert s.st(RUN)=="on", s.why(); assert s.st(B+"charge_fault")=="off"; assert "cable out" in s.st("input_text.train25_charge_last_stop")
+    s.put(RUN,"off"); s.cable=True; await s.go(3600,20); assert s.st(PLUG)=="on", s.why(); assert s.st(B+"keep_ready")=="on"
+
+async def test_other_lock_stays_after_a_drive(sim):
+    s=sim; await s.setup(keep=True); await warm(s); s.v=23.9; await s.go(600); s.t=105; await s.go(20); s.t=80; s.cable=False; await s.go(60)
+    await press(s,60); await press(s,60); assert s.st(RUN)=="on", s.why(); assert s.st(B+"charge_fault")=="on"; assert "104" in s.st("input_text.train25_charge_last_stop")
+
+async def test_reason_after_a_start(sim):
+    """Keep Ready on, plug on, cable out: the reason must be the start, not the switching off of Keep Ready"""
+    s=sim; s.v=23.5; await s.setup(keep=True); await warm(s); await s.go(900); assert s.st(PLUG)=="on"; s.cable=False; await s.go(5); await press(s,60)
+    assert s.st(RUN)=="on", s.why(); assert "cable out" in s.st("input_text.train25_charge_last_stop"), s.why(); assert "looks for the cable" in s.st("sensor.train25_charge_status")
