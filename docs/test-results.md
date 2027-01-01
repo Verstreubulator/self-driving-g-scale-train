@@ -73,7 +73,7 @@ The logic runs on a PC against simulated hardware. What the programs in [`tests/
 | Whole brain program on a simulated train | 75 | 1, known: a motor jammed at 40 % (6.3 V) goes unnoticed if it has 4 Ω. Mine has 3.05 Ω |
 | Cruise control by motor speed, with drag and wheel slip at several speeds | 106 | 0 |
 | Missing motor sensor, typing errors in the card and lap lists | 19 | 0 |
-| The corrections of January 1, 2027 (see the [changelog](../CHANGELOG.md)) | 20 | 0 |
+| The corrections of January 1, 2027 (see the [changelog](../CHANGELOG.md)) | 24 | 0 |
 | Older cruise control, demo, stopping on a card | all | 0 |
 | Derailment detector, one recorded day played back | 2,618 card readings | both real derailments found, no false alarm. With the cards up to 2 inches away from their place in the list still none, from 3 inches on a few |
 | Charging rules in a real Home Assistant core | 90 | 0 |
