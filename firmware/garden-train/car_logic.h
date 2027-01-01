@@ -150,6 +150,7 @@ class Car {
         if (r.active && r.seq == a->seq) r.active = false;
     } else if (type == MSG_LIGHTS) {
       apply_lights_(*reinterpret_cast<const Lights *>(data));
+      train_running_ = size >= sizeof(LightsRun) && reinterpret_cast<const LightsRun *>(data)->running != 0;
     } else if (type == MSG_RELEASE) {
       ESP_LOGI(CAR_TAG, "RELEASE from my brain: unpaired");
       forget_brain_();
@@ -317,6 +318,8 @@ class Car {
   bool paired() const { return paired_; }
   bool update_mode() const { return update_until_ms_ != 0; }
   bool brain_ok() const { return paired_ && brain_present_(esphome::millis(), 10000); }
+  // The board's own small LED: dark while the train runs, steady while it stands, blinking without a brain
+  bool board_led(bool blink) const { return brain_ok() ? !train_running_ : blink; }
   uint8_t index() const { return index_; }
   uint8_t train() const { return train_; }
   uint8_t count() const { return count_; }
@@ -530,6 +533,7 @@ class Car {
   uint16_t send_fails_{0};
   uint16_t tags_dropped_{0};
   uint16_t lights_ver_{0};
+  bool train_running_{false};  // the brain says Run is on
   uint16_t carline_mv_{0};
   uint32_t tags_read_{0};
   volatile uint32_t tir_rise_us_{0};

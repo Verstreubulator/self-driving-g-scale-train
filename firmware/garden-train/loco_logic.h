@@ -75,6 +75,7 @@ class Loco {
       set_headlight_(l->lamp[0]);  // 0-255, the brain's light already gamma-corrected
       set_cab_(l->lamp[1]);
       lights_ver_ = l->ver;
+      train_running_ = size >= sizeof(LightsRun) && reinterpret_cast<const LightsRun *>(data)->running != 0;
     } else if (type == MSG_UPDATE) {
       start_update_mode_();
     }
@@ -131,6 +132,8 @@ class Loco {
   float headlight_pct() const { return headlight_ * 100.0f / 255.0f; }
   float cab_light_pct() const { return cab_ * 100.0f / 255.0f; }
   bool brain_answering() const { return brain_ok_ && brain_heard_(esphome::millis(), 10000); }
+  // The board's own small LED: dark while the train runs, steady while it stands, blinking without a brain
+  bool board_led(bool blink) const { return brain_answering() ? !train_running_ : blink; }
   uint16_t send_fails() const { return send_fails_; }
   uint32_t frames_from_brain() const { return from_brain_; }
 
@@ -188,6 +191,7 @@ class Loco {
   esphome::output::FloatOutput *headlight_out_{nullptr}, *cab_out_{nullptr};
   uint8_t brain_[6]{0, 0, 0, 0, 0, 0};
   bool brain_ok_{false}, bound_{false}, peer_ok_{false};
+  bool train_running_{false};  // the brain says Run is on
   uint8_t headlight_{255}, cab_{0};
   uint16_t boot_id_{0}, beat_seq_{0}, lights_ver_{0}, send_fails_{0};
   uint32_t next_beat_ms_{0}, last_from_brain_ms_{0}, last_delivered_ms_{0}, from_brain_{0};

@@ -55,13 +55,12 @@ interval:
   - interval: 10ms
     then:
       - lambda: 'train::Car::get().loop();'
-  - interval: 500ms             # XIAO user LED: steady = brain answering, blinking = not paired / brain silent
+  - interval: 500ms             # XIAO user LED: dark = train running, steady = standing, blinking = not paired / brain silent
     then:
       - lambda: |-
           static bool blink = false;
           blink = !blink;
-          bool ok = train::Car::get().brain_ok();
-          if (ok) id(user_led).turn_on(); else if (blink) id(user_led).turn_on(); else id(user_led).turn_off();
+          if (train::Car::get().board_led(blink)) id(user_led).turn_on(); else id(user_led).turn_off();
 
 i2c:
   sda: ${pin_sda}

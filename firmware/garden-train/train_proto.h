@@ -109,6 +109,13 @@ struct Lights {
   uint8_t no_pwm;
 };
 
+// What the brain sends since January 2027: the lights plus "the train is running". Its OWN struct, like LocoBeat: making
+// Lights longer would make an updated car refuse the shorter message of a brain that is not updated yet.
+struct LightsRun {
+  Lights l;
+  uint8_t running;       // 1 = Run is on: the boards' own small LEDs stay dark
+};
+
 struct Release {
   Header h;
 };

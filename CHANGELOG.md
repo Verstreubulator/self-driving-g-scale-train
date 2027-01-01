@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.2, January 2027
+
+- The small orange LEDs on the car and locomotive boards stay dark while the train runs, so no window glows by itself. They are lit while it stands, and they blink when a board has no Main board. The light message got one more value at its end for this. Old and new boards still understand each other.
+
 ## 1.0.1, January 2027
 
 Found while going through everything once more:

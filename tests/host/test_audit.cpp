@@ -108,6 +108,29 @@ int main() {
     auto *l = (Lights *) esphome::espnow::NOW.last.data();
     say("reader cars not dimmed: on at any level", l->lamp[3] == (level > 0 ? 255 : 0), "%.0f %%: %d", level * 100, l->lamp[3]);
   }
+  // The cars' own LEDs: dark while Run is on, back after Run off and after a safety stop; old and new messages both work
+  {
+    auto last = [](Sim &s) { s.b.send_lights_(0); return *(LightsRun *) esphome::espnow::NOW.last.data(); };
+    Sim s;
+    s.go(5);
+    uint8_t before = last(s).running; uint16_t v0 = s.b.lights_ver_;
+    s.b.set_throttle(60); s.b.set_run(true); s.go(3);
+    uint8_t run = last(s).running; uint16_t v1 = s.b.lights_ver_;
+    s.go(20); uint16_t v2 = s.b.lights_ver_;
+    s.b.set_run(false); s.go(15);
+    uint8_t after = last(s).running; uint16_t v3 = s.b.lights_ver_;
+    say("LEDs: lit, dark while running, lit again", before == 0 && run == 1 && after == 0, "%d %d %d", before, run, after);
+    say("one message per change, none in between", (uint16_t)(v1 - v0) == 1 && v2 == v1 && (uint16_t)(v3 - v2) == 1, "%u %u %u %u", v0, v1, v2, v3);
+    LightsRun m{}; fill_header(m.l.h, MSG_LIGHTS);
+    say("old short and new long message accepted", check_frame((uint8_t *) &m, sizeof(Lights)) == MSG_LIGHTS && check_frame((uint8_t *) &m, sizeof(LightsRun)) == MSG_LIGHTS, "");
+  }
+  {
+    Sim s;
+    s.b.set_throttle(60); s.b.set_run(true); s.go(5);
+    s.b.latched_ = true; s.go(1);
+    s.b.send_lights_(0);
+    say("LEDs back on after a safety stop", ((LightsRun *) esphome::espnow::NOW.last.data())->running == 0, "");
+  }
   printf("%d failed\n", bad);
   return bad;
 }

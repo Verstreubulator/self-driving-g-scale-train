@@ -21,7 +21,7 @@ Packed structs, little-endian. Every frame starts with `'G' 'T' version type`. V
 | 3 | HEARTBEAT | car → brain | every 2 s ± 0.3 s, and only every 10 s after 10 s without the brain. The locomotive's has three extra fields: air temperature, humidity, chip temperature |
 | 4 | TAG | car → brain | a card was read; repeated every 150 ms until acknowledged, for 10 s |
 | 5 | TAG_ACK | brain → car | answers a TAG |
-| 6 | LIGHTS | brain → car | 16 lamp levels, strip level, RGB, flags |
+| 6 | LIGHTS | brain → car | 16 lamp levels, strip level, RGB, flags, and "the train is running" (the boards' small LEDs stay dark then) |
 | 7 | RELEASE | brain → car | "forget me" |
 | 8 | UPDATE | brain → car | turn Wi-Fi on for 10 minutes |
 

@@ -62,12 +62,12 @@ interval:
   - interval: 10ms
     then:
       - lambda: 'train::Loco::get().loop();'
-  - interval: 500ms            # XIAO user LED: steady = brain answering, blinking = brain silent
+  - interval: 500ms            # XIAO user LED: dark = train running, steady = standing, blinking = brain silent
     then:
       - lambda: |-
           static bool blink = false;
           blink = !blink;
-          if (train::Loco::get().brain_answering() || blink) id(user_led).turn_on(); else id(user_led).turn_off();
+          if (train::Loco::get().board_led(blink)) id(user_led).turn_on(); else id(user_led).turn_off();
 
 # The two lamps are in their own file, chosen in the train's file: loco-lamps-pins.yaml (the hand-wired lamp board) or
 # loco-lamps-car-board.yaml (a Car board in the locomotive).

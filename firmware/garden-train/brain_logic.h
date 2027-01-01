@@ -1038,6 +1038,13 @@ class Brain {
       last_tick_us_.store((uint32_t) esp_timer_get_time(), std::memory_order_relaxed);
     }
 
+    // -- the small LEDs on the cars' boards stay dark while the train runs (not after a safety stop: then they help) --
+    if (bool running = run_ && !latched_; running != running_told_) {
+      running_told_ = running;
+      bump_lights_();
+      loco_changed_();
+    }
+
     // -- lights to the cars, at most one message per car per tick --
     for (uint8_t i = 0; i < roster_.count; i++) {
       if (cars_[i].lights_due) {
@@ -1434,7 +1441,9 @@ class Brain {
   }
 
   void send_lights_(uint8_t idx) {
-    Lights l{};
+    LightsRun m{};
+    Lights &l = m.l;
+    m.running = running_told_;
     fill_header(l.h, MSG_LIGHTS);
     l.ver = lights_ver_;
     float k = lights_scale_;  // the battery current limit dims every car the same
@@ -1456,7 +1465,7 @@ class Brain {
     uint8_t mx = std::max(l.rgb[0], std::max(l.rgb[1], l.rgb[2]));
     l.strip_level = mx;
     l.strip_on = mx > 0;
-    send_(roster_.mac[idx], reinterpret_cast<uint8_t *>(&l), sizeof(l), false);
+    send_(roster_.mac[idx], reinterpret_cast<uint8_t *>(&m), sizeof(m), false);
   }
 
   float loco_reading_(int16_t v) const {
@@ -1474,13 +1483,15 @@ class Brain {
       loco_due_ = true;  // ESP-NOW not up yet: try again next tick
       return;
     }
-    Lights l{};
+    LightsRun m{};
+    Lights &l = m.l;
+    m.running = running_told_;
     fill_header(l.h, MSG_LIGHTS);
     l.ver = loco_ver_;
     l.lamp[0] = headlight_;
     l.lamp[1] = cab_light_;
     l.no_pwm = 0;  // the loco has no tag reader, so its lamps may dim
-    send_(loco_mac_, reinterpret_cast<uint8_t *>(&l), sizeof(l), false);
+    send_(loco_mac_, reinterpret_cast<uint8_t *>(&m), sizeof(m), false);
   }
 
   void send_welcome_(int idx) {
@@ -1699,6 +1710,7 @@ class Brain {
   uint8_t end_level_{255};
   uint8_t rgb_[3]{0, 0, 0};
   uint16_t lights_ver_{1};
+  bool running_told_{false};  // what the cars were told last: the train is running
   uint8_t loco_mac_[6]{0, 0, 0, 0, 0, 0};
   bool loco_valid_{false}, loco_due_{false};
   uint8_t headlight_{255}, cab_light_{0};

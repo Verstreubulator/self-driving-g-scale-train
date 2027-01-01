@@ -17,7 +17,7 @@ Needs `make` and a C++20 compiler. I use g++ 13 on Ubuntu 24.04.
 | `sim_brain.cpp` | The complete brain program with a simulated oval, motor, driver, battery, readers and radio: demo, stops, dead readers, silent cars, jams, a clock that overflows |
 | `test_speed_hold.cpp` | Cruise control inside the complete brain: accuracy on hills, a cold and a warm motor, noisy readings, drag and wheel slip after a derailment |
 | `test_faults.cpp` | A silent motor sensor, typing errors in the lists |
-| `test_audit.cpp` | The faults found and corrected on January 1, 2027 |
+| `test_audit.cpp` | The faults found and corrected on January 1, 2027, and the small LEDs going dark while the train runs |
 | `test_station.cpp`, `test_demo.cpp`, `test_cruise.cpp` | Stopping on a card, demo, the older cruise control |
 | `test_derail_replay.cpp` | Plays `day-26dec.csv`, a recorded day with two real derailments, through the detector, also with card positions that are wrong on purpose |
 
